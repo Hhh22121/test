@@ -52,6 +52,8 @@ export function findOpportunity(
         // Estimated quote needed = amountIn scaled so estOut == fill.amountBase.
         const estBaseOut = toHuman(hit.estAmountOut, pair.base.decimals);
         if (estBaseOut <= 0) continue;
+        // price ratio MUST come from the raw cached entry (hit.quote), not the
+        // lookup-scaled estAmountOut — scaling both sides would corrupt the ratio
         const quoteNeeded = (toHuman(hit.quote.amountIn, pair.quote.decimals) * fill.amountBase) / toHuman(hit.quote.amountOut, pair.base.decimals);
         desiredAggIn = toRaw(quoteNeeded, pair.quote.decimals);
         net = netProfitQuote(direction, { bookQuote: fill.amountQuote, aggQuote: quoteNeeded, deepFeeQuote, gasQuote: ctx.gasQuote });

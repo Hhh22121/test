@@ -23,8 +23,9 @@ export class QuoteCache {
 
   lookup(key: string, amountIn: bigint, now: number): CacheHit | null {
     const list = (this.#entries.get(key) ?? []).filter(
-      // amountIn > 0n guards the division below against a degenerate cached entry
-      (e) => now - e.quotedAt <= this.#detectTtlMs && e.amountIn > 0n,
+      // amountIn/amountOut > 0n guard divisions downstream (scaling here,
+      // implied-price ratio in the detector) against degenerate cached entries
+      (e) => now - e.quotedAt <= this.#detectTtlMs && e.amountIn > 0n && e.amountOut > 0n,
     );
     if (list.length === 0) return null;
     // nearest amountIn (ratio distance)
