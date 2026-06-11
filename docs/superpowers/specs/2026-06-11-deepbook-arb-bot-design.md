@@ -68,12 +68,13 @@ interface Aggregator {
 Hai nguồn kích hoạt việc kiểm tra một cặp:
 
 1. **Event trigger (watcher):** poll `suix_queryEvents` cursor-based (~400ms/vòng) cho event swap/fill trên các pool theo dõi — gồm pool DeepBook của 8 cặp và các pool lớn của Cetus/Bluefin/Momentum/Turbos/Ferra chứa cùng token. Thấy giao dịch đủ lớn (ngưỡng USD config được) → kiểm tra ngay cặp liên quan.
-2. **Poll nền (mỗi 5s):** quét lần lượt các cặp để bắt lệch giá hình thành từ từ không sinh ra từ event lớn. Vòng này đồng thời là vòng **nuôi quote cache**.
+2. **Poll nền (mỗi 2-3s):** một vòng duy nhất cho mỗi cặp, vừa **refresh quote cache** vừa **chạy detection** trên dữ liệu mới — không có vòng 5s riêng. Nhịp 2-3s đảm bảo cache luôn nằm trong TTL bắn (≤3s) khi trigger đến.
 
 ### Quote cache (fast path)
 
 - Vòng nền refresh quote 3 aggregator cho từng cặp mỗi **2-3s**, ở các mức amount tương ứng các tầng depth hiện tại của book, cả 2 chiều. Lưu giá + route object.
 - **TTL 2 cấp:** quote ≤ 3s dùng để **bắn** (build tx từ route trong cache); quote 3-5s chỉ dùng để **phát hiện** (vẫn phải nằm trong giới hạn này mới được tin); quá 5s coi như không có.
+- **Khi trigger mà cache không đủ tươi để bắn** (quote tốt nhất nằm ở dải 3-5s hoặc không có): fallback gọi **1 quote HTTP trực tiếp** (rời fast path, chậm thêm ~300-500ms) rồi thực thi nếu vẫn lãi — không bỏ qua cơ hội chỉ vì cache nguội.
 - Route của aggregator cho một cặp/size ổn định trong vài giây — giá đổi nhưng đường đi hiếm khi đổi. Sai lệch được khiên lãi on-chain chặn ở bước thực thi.
 
 ### Sizing theo orderbook (chủ đạo)
@@ -91,7 +92,9 @@ Amount **không** cố định — luôn sinh từ trạng thái book DeepBook t
    lãi ròng = amountOut_leg2 − amountIn_leg1 − phí taker DeepBook − gas ước tính
    ```
 
-4. Chọn tổ hợp (tầng, chiều, aggregator) lãi ròng cao nhất. Nếu `lãi ròng > gas ước tính` → thực thi.
+   (gas ước tính quy đổi từ SUI sang token vốn theo giá trong cache)
+
+4. Chọn tổ hợp (tầng, chiều, aggregator) lãi ròng cao nhất. **Điều kiện bắn: `lãi ròng > 0`** (gas đã trừ trong công thức — đây là nghĩa của "ngưỡng lỏng"). Config `minNetProfit` mặc định 0, tăng được nếu muốn chặt hơn.
 5. Amount dưới `min_size`/`lot_size` của pool DeepBook → bỏ qua tầng đó (làm tròn xuống theo `lot_size`).
 
 ### Đường găng (trigger → tx vào mempool)
@@ -111,7 +114,8 @@ Một PTB gồm, theo thứ tự:
 2. **Leg rẻ:** swap mua ở nơi giá thấp (DeepBook taker order hoặc aggregator leg).
 3. **Leg đắt:** swap bán ở nơi giá cao (phía còn lại).
 4. **Flashloan repay** đúng số đã vay.
-5. **Khiên lãi on-chain:** `splitCoins(coinCuối, [minProfit])` — nếu coin còn lại không đủ `minProfit`, tx **abort trên chain**. Đây là tấm chắn cuối: dù cache sai/giá chạy, thua tối đa là tiền gas.
+5. **Khiên lãi on-chain:** `splitCoins(coinCuối, [minProfitOnChain])` — nếu coin còn lại sau repay không đủ `minProfitOnChain`, tx **abort trên chain**. Đây là tấm chắn cuối: dù cache sai/giá chạy, thua tối đa là tiền gas.
+   - `minProfitOnChain = lãi kỳ vọng × profitGuardRatio` (config, mặc định 0.3) — tx chỉ được khớp nếu giữ lại ít nhất 30% lãi kỳ vọng, tính bằng token vốn.
 
 Coin lãi chuyển về địa chỉ ví bot.
 
