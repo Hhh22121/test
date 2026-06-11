@@ -9,7 +9,7 @@
     "smoke:arb": "bun run scripts/smoke-arb.ts"
   },
   "dependencies": {
-    "@7kprotocol/sdk-ts": "4.0.0",
+    "@7kprotocol/sdk-ts": "5.0.0-beta.2",
     "@mysten/deepbook-v3": "1.4.1",
     "@mysten/sui": "^2.17.0",
     "@pythnetwork/pyth-sui-js": "^2.2.0"

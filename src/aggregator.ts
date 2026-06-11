@@ -1,0 +1,54 @@
+import { MetaAg, EProvider } from "@7kprotocol/sdk-ts";
+import { Protocol } from "@flowx-finance/sdk";
+import { getProvidersExcluding } from "@cetusprotocol/aggregator-sdk";
+import type { Transaction, TransactionObjectArgument } from "@mysten/sui/transactions";
+import type { CachedQuote } from "./types.ts";
+import { SETTINGS } from "./config.ts";
+
+// bluefin7k uses an allowlist; exclude deepbook_v3 (and bluefinx RFQ which can't compose)
+const B7K_SOURCES = [
+  "suiswap","turbos","cetus","bluemove","kriya","kriya_v3","aftermath",
+  "flowx","flowx_v3","bluefin","springsui","obric","stsui","steamm",
+  "steamm_oracle_quoter","steamm_oracle_quoter_v2","magma","haedal_pmm",
+  "momentum","fullsail","cetus_dlmm","ferra_dlmm","ferra_clmm",
+] as const;
+
+export class Aggregator {
+  #meta: MetaAg;
+
+  constructor() {
+    this.#meta = new MetaAg({
+      fullnodeUrl: SETTINGS.rpcUrl,
+      slippageBps: SETTINGS.slippageBps,
+      providers: {
+        [EProvider.BLUEFIN7K]: { sources: [...B7K_SOURCES] as any },
+        [EProvider.CETUS]: { sources: getProvidersExcluding(["DEEPBOOKV3"]) },
+        [EProvider.FLOWX]: { excludeSources: [Protocol.DEEPBOOK_V3, Protocol.DEEPBOOK] },
+      },
+    });
+  }
+
+  /** Quote all 3 providers, return best (max amountOut) as CachedQuote, or null. */
+  async quoteBest(coinTypeIn: string, coinTypeOut: string, amountIn: bigint): Promise<CachedQuote | null> {
+    const quotes = await this.#meta.quote({
+      coinTypeIn, coinTypeOut, amountIn: amountIn.toString(),
+      timeout: SETTINGS.aggTimeoutMs,
+    });
+    let best: CachedQuote | null = null;
+    for (const q of quotes) {
+      const out = BigInt(q.amountOut);
+      if (!best || out > best.amountOut) {
+        best = { provider: q.provider, amountIn: BigInt(q.amountIn), amountOut: out, meta: q, quotedAt: Date.now() };
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Compose the swap into tx. coinIn MUST hold exactly quote.amountIn (split beforehand).
+   * Returns the coin-out TransactionObjectArgument (must be consumed by caller).
+   */
+  buildLeg(tx: Transaction, signer: string, cached: CachedQuote, coinIn: TransactionObjectArgument): Promise<TransactionObjectArgument> {
+    return this.#meta.swap({ quote: cached.meta as any, signer, tx, coinIn }, SETTINGS.slippageBps);
+  }
+}
