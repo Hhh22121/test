@@ -33,6 +33,9 @@ export function walkTiers(
       if (quoteBudget <= 1e-12) break;
     }
     // 2) round down to lot, check min
+    // The +1e-9 epsilon recovers fp drift on true integers. It assumes input
+    // quantities are exact multiples of lotSize (DeepBook protocol invariant);
+    // book data from other sources could round up one lot incorrectly.
     base = Math.floor(base / lotSize + 1e-9) * lotSize;
     if (base < minSize) return null;
     // 3) exact quote by re-walking with the rounded base amount
