@@ -36,9 +36,17 @@ export class Aggregator {
     });
     let best: CachedQuote | null = null;
     for (const q of quotes) {
-      const out = BigInt(q.amountOut);
+      // a malformed provider response must not kill the whole quote round
+      let out: bigint, inn: bigint;
+      try {
+        out = BigInt(q.amountOut);
+        inn = BigInt(q.amountIn);
+      } catch {
+        continue;
+      }
+      if (out <= 0n || inn <= 0n) continue;
       if (!best || out > best.amountOut) {
-        best = { provider: q.provider, amountIn: BigInt(q.amountIn), amountOut: out, meta: q, quotedAt: Date.now() };
+        best = { provider: q.provider, amountIn: inn, amountOut: out, meta: q, quotedAt: Date.now() };
       }
     }
     return best;
