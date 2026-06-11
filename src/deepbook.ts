@@ -1,16 +1,15 @@
-import { SuiGraphQLClient } from "@mysten/sui/graphql";
+import { SuiJsonRpcClient } from "@mysten/sui/jsonRpc";
 import { DeepBookClient } from "@mysten/deepbook-v3";
 import type { TransactionObjectArgument } from "@mysten/sui/transactions";
 import type { Book, PairConfig } from "./types.ts";
 import { SETTINGS } from "./config.ts";
 
-// Mainnet GraphQL endpoint — required by DeepBookClient v1.4.1 which calls
-// client.core.simulateTransaction (experimental API, not available on JSON-RPC SuiClient).
-const MAINNET_GRAPHQL_URL =
-  process.env.SUI_GRAPHQL_URL ?? "https://graphql.mainnet.sui.io/graphql";
-
 export class DeepBook {
-  readonly client: SuiGraphQLClient;
+  // SuiJsonRpcClient exposes BOTH `.core` (needed by DeepBookClient v1.4.1's
+  // devInspect-based reads) and the JSON-RPC methods the rest of the bot needs
+  // (queryEvents for the watcher, devInspectTransactionBlock/signAndExecuteTransaction
+  // for the executor).
+  readonly client: SuiJsonRpcClient;
   readonly db: DeepBookClient;
   readonly address: string;
   #whitelisted = new Map<string, boolean>();
@@ -18,7 +17,7 @@ export class DeepBook {
   #deepPerBase = new Map<string, { value: number; at: number }>();
 
   constructor(address: string) {
-    this.client = new SuiGraphQLClient({ url: MAINNET_GRAPHQL_URL, network: "mainnet" });
+    this.client = new SuiJsonRpcClient({ url: SETTINGS.rpcUrl, network: "mainnet" });
     this.address = address;
     this.db = new DeepBookClient({ client: this.client, address, network: "mainnet" });
   }
