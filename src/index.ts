@@ -1,1 +1,150 @@
-console.log("ok");
+import { DeepBook } from "./deepbook.ts";
+import { Aggregator } from "./aggregator.ts";
+import { Executor } from "./executor.ts";
+import { QuoteCache } from "./quoteCache.ts";
+import { PairGuard } from "./guards.ts";
+import { findOpportunity } from "./detector.ts";
+import { EventRouter, Watcher } from "./watcher.ts";
+import { walkTiers } from "./book.ts";
+import { PAIRS, SETTINGS, getKeypair, toRaw } from "./config.ts";
+import type { Book, PairConfig } from "./types.ts";
+
+const keypair = SETTINGS.dryRun ? null : getKeypair();
+const address = keypair?.toSuiAddress()
+  ?? process.env.SMOKE_ADDRESS
+  ?? "0x7777777777777777777777777777777777777777777777777777777777777777"; // dry-run devInspect sender
+
+const db = new DeepBook(address);
+const agg = new Aggregator(db.client);
+const executor = new Executor(db, agg, keypair, address);
+const cache = new QuoteCache({ fireTtlMs: SETTINGS.quoteTtlFireMs, detectTtlMs: SETTINGS.quoteTtlDetectMs });
+const guard = new PairGuard({ maxReverts: SETTINGS.cooldownAfterReverts, cooldownMs: SETTINGS.cooldownMs });
+
+const books = new Map<string, Book>();
+const stats = { checks: 0, opportunities: 0, fired: 0, success: 0, revert: 0, error: 0, profitQuote: 0 };
+
+const midOf = (key: string) => {
+  const b = books.get(key);
+  return b?.bids[0] && b?.asks[0] ? (b.bids[0].price + b.asks[0].price) / 2 : 0;
+};
+const suiPriceUsd = () => midOf("SUI_USDC");
+const deepPriceIn = (quoteSymbol: string) => quoteSymbol === "USDC" ? midOf("DEEP_USDC") : midOf("DEEP_SUI");
+const gasInQuote = (quoteSymbol: string) =>
+  quoteSymbol === "SUI" ? SETTINGS.gasEstimateSui : SETTINGS.gasEstimateSui * suiPriceUsd();
+
+/** Book only — used on watcher triggers; NO HTTP quote on the critical path. */
+async function refreshBookOnly(pair: PairConfig): Promise<void> {
+  books.set(pair.poolKey, await db.fetchBook(pair));
+}
+
+async function refreshPair(pair: PairConfig): Promise<void> {
+  await refreshBookOnly(pair);
+  const book = books.get(pair.poolKey)!;
+  // representative cache amounts: middle tier of each side
+  const midBps = SETTINGS.depthTiersBps[Math.floor(SETTINGS.depthTiersBps.length / 2)]!;
+  const cap = SETTINGS.capQuote[pair.quote.symbol as "USDC" | "SUI"];
+  const [askFill] = walkTiers(book.asks, "ask", [midBps], cap, pair.lotSizeBase, pair.minSizeBase);
+  const [bidFill] = walkTiers(book.bids, "bid", [midBps], cap, pair.lotSizeBase, pair.minSizeBase);
+  await Promise.all([
+    askFill && agg.quoteBest(pair.base.type, pair.quote.type, toRaw(askFill.amountBase, pair.base.decimals))
+      .then((q) => q && cache.put(`${pair.poolKey}:buyOnDeepBook`, [q])).catch(() => {}),
+    bidFill && agg.quoteBest(pair.quote.type, pair.base.type, toRaw(bidFill.amountQuote, pair.quote.decimals))
+      .then((q) => q && cache.put(`${pair.poolKey}:sellOnDeepBook`, [q])).catch(() => {}),
+  ]);
+}
+
+function detectorCtx(pair: PairConfig, deepPerBase: number) {
+  return {
+    now: Date.now(),
+    gasQuote: gasInQuote(pair.quote.symbol),
+    deepPerBase,
+    deepPriceQuote: deepPriceIn(pair.quote.symbol),
+    capQuote: SETTINGS.capQuote[pair.quote.symbol as "USDC" | "SUI"],
+    tiersBps: SETTINGS.depthTiersBps,
+    minNetProfit: SETTINGS.minNetProfit,
+  };
+}
+
+async function checkAndFire(pair: PairConfig): Promise<void> {
+  stats.checks++;
+  const book = books.get(pair.poolKey);
+  if (!book || Date.now() - book.fetchedAt > 10_000) return;
+  const deepPerBase = await db.deepPerBase(pair, Math.max(pair.minSizeBase * 10, 1)).catch(() => 0);
+  const op = findOpportunity(pair, book, cache, detectorCtx(pair, deepPerBase));
+  if (!op) return;
+  stats.opportunities++;
+
+  if (!guard.tryAcquire(pair.poolKey, Date.now())) return;
+  try {
+    // Fallback (spec): live re-quote at the EXACT desired amount when the cache
+    // entry is stale ("detect" band) or was scaled from a different size.
+    let live = op;
+    if (op.cacheBand !== "fire" || op.scaled) {
+      const [inType, outType] = op.direction === "buyOnDeepBook"
+        ? [pair.base.type, pair.quote.type]
+        : [pair.quote.type, pair.base.type];
+      const fresh = await agg.quoteBest(inType, outType, op.desiredAggIn);
+      if (!fresh) return;
+      cache.put(`${pair.poolKey}:${op.direction}`, [fresh]);
+      const re = findOpportunity(pair, book, cache, detectorCtx(pair, deepPerBase));
+      // Note: the re-run may pick a different (direction, tier) than the candidate
+      // that prompted the re-quote; the on-chain guard bounds any staleness risk.
+      if (!re || re.scaled) return; // still mis-sized -> give up this round
+      live = re;
+    }
+
+    stats.fired++;
+    const r = await executor.execute(live);
+    if (r.status === "success") {
+      guard.onSuccess(pair.poolKey);
+      stats.success++; stats.profitQuote += live.expectedProfitQuote;
+      console.log(`[FIRE:OK] ${pair.poolKey} ${live.direction} net~${live.net.toFixed(4)} ${pair.quote.symbol} | ${r.detail}`);
+    } else {
+      guard.onRevert(pair.poolKey, Date.now());
+      stats[r.status === "revert" ? "revert" : "error"]++;
+      console.log(`[FIRE:${r.status.toUpperCase()}] ${pair.poolKey} ${live.direction} | ${r.detail}`);
+    }
+  } finally {
+    guard.release(pair.poolKey);
+  }
+}
+
+// background loops, staggered
+PAIRS.forEach((pair, i) => {
+  setTimeout(() => {
+    const tick = async () => {
+      try { await refreshPair(pair); await checkAndFire(pair); }
+      catch (e) { console.error(`loop ${pair.poolKey}:`, e); }
+      finally { setTimeout(tick, SETTINGS.refreshMs); }
+    };
+    void tick();
+  }, (i * SETTINGS.refreshMs) / PAIRS.length);
+});
+
+// event watcher — DeepBook fills. NOTE: this is the CURRENT (upgraded) package id,
+// discovered live; the SDK's DEEPBOOK_PACKAGE_ID constant is the original package
+// and emits no events. Override with DEEPBOOK_EVENT_PKG if DeepBook upgrades again.
+const DEEPBOOK_EVENT_PKG = process.env.DEEPBOOK_EVENT_PKG
+  ?? "0x2c8d603bc51326b8c13cef9dd07031a408a48dddb541963357661df5d3204809";
+const WATCHED_EVENTS = [
+  { eventType: `${DEEPBOOK_EVENT_PKG}::order_info::OrderFilled`, poolIdField: "pool_id" },
+];
+const watcher = new Watcher(
+  db.client,
+  new EventRouter(WATCHED_EVENTS, new Map(PAIRS.map((p) => [p.poolId, p.poolKey])), SETTINGS.triggerDebounceMs),
+  WATCHED_EVENTS,
+  (pairKey) => {
+    // CRITICAL PATH (spec): book read + cache compare + fire only — no HTTP quote
+    // here; the stale-cache fallback inside checkAndFire covers cold cache.
+    const pair = PAIRS.find((p) => p.poolKey === pairKey)!;
+    void refreshBookOnly(pair).then(() => checkAndFire(pair)).catch(() => {});
+  },
+);
+watcher.start();
+
+setInterval(() => {
+  console.log(`[stats] ${JSON.stringify(stats)} | dryRun=${SETTINGS.dryRun}`);
+}, SETTINGS.statsIntervalMs);
+
+process.on("SIGINT", () => { watcher.stop(); console.log("bye", stats); process.exit(0); });
+console.log(`deepbook-arb-bot started: ${PAIRS.length} pairs, dryRun=${SETTINGS.dryRun}`);
