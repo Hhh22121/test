@@ -1,7 +1,9 @@
+import { SuiJsonRpcClient } from "@mysten/sui/jsonRpc";
 import { Aggregator } from "../src/aggregator.ts";
-import { TOKENS } from "../src/config.ts";
+import { TOKENS, SETTINGS } from "../src/config.ts";
 
-const agg = new Aggregator();
+const client = new SuiJsonRpcClient({ url: SETTINGS.rpcUrl, network: "mainnet" });
+const agg = new Aggregator(client);
 const amountIn = 100_000_000_000n; // 100 SUI
 const q = await agg.quoteBest(TOKENS.SUI.type, TOKENS.USDC.type, amountIn);
 if (!q) throw new Error("no quote");

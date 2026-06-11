@@ -2,6 +2,7 @@ import { MetaAg, EProvider } from "@7kprotocol/sdk-ts";
 import { Protocol } from "@flowx-finance/sdk";
 import { getProvidersExcluding } from "@cetusprotocol/aggregator-sdk";
 import type { Transaction, TransactionObjectArgument } from "@mysten/sui/transactions";
+import type { SuiJsonRpcClient } from "@mysten/sui/jsonRpc";
 import type { CachedQuote } from "./types.ts";
 import { SETTINGS } from "./config.ts";
 
@@ -16,12 +17,13 @@ const B7K_SOURCES = [
 export class Aggregator {
   #meta: MetaAg;
 
-  constructor() {
+  constructor(client: SuiJsonRpcClient) {
     this.#meta = new MetaAg({
+      client: client as any,
       slippageBps: SETTINGS.slippageBps,
       providers: {
         [EProvider.BLUEFIN7K]: { sources: [...B7K_SOURCES] as any },
-        [EProvider.CETUS]: { sources: getProvidersExcluding(["DEEPBOOKV3"]) },
+        [EProvider.CETUS]: { sources: getProvidersExcluding(["DEEPBOOKV3"]), client: client as any },
         [EProvider.FLOWX]: { excludeSources: [Protocol.DEEPBOOK_V3, Protocol.DEEPBOOK] },
       },
     });

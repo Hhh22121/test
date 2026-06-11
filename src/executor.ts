@@ -56,13 +56,14 @@ export class Executor {
     const dust: any[] = [];
 
     if (op.direction === "buyOnDeepBook") {
+      const [tradeIn] = tx.splitCoins(borrowed, [toRaw(op.fill.amountQuote, funding.decimals)]);
       const [baseOut, quoteLeft, deepLeft] = tx.add(this.deepbook.swapQuoteForBase({
         poolKey: pair.poolKey, amount: op.fill.amountQuote,
-        minOut: op.fill.amountBase, quoteCoin: borrowed, deepCoin,
+        minOut: op.fill.amountBase, quoteCoin: tradeIn, deepCoin,
       }));
       const [aggIn] = tx.splitCoins(baseOut, [op.aggQuote.amountIn]); // aborts if book moved
       const quoteFromAgg = await this.agg.buildLeg(tx, this.address, op.aggQuote, aggIn);
-      tx.mergeCoins(quoteFromAgg, [quoteLeft]);
+      tx.mergeCoins(quoteFromAgg, [quoteLeft, borrowed]); // borrow buffer remainder returns to repay
       repayCoin = quoteFromAgg;
       dust.push(baseOut, deepLeft);
     } else {
@@ -70,7 +71,8 @@ export class Executor {
       const baseFromAgg = await this.agg.buildLeg(tx, this.address, op.aggQuote, aggIn);
       const [baseLeft, quoteOut, deepLeft] = tx.add(this.deepbook.swapBaseForQuote({
         poolKey: pair.poolKey, amount: op.fill.amountBase,
-        minOut: 0, baseCoin: baseFromAgg, deepCoin,
+        minOut: 0, // repay+profit-guard is the binding protection
+        baseCoin: baseFromAgg, deepCoin,
       }));
       tx.mergeCoins(quoteOut, [borrowed]); // borrowed still holds remainder after split
       repayCoin = quoteOut;

@@ -940,11 +940,12 @@ PTB layout (funding asset = pair's quote token):
 borrow funding F from flashloan pool (≠ trade pool)
 [non-whitelisted pool] split deepCostQuote from F -> swapQuoteForBase on DEEP_USDC|DEEP_SUI -> deepCoin
 direction buyOnDeepBook:
-  swapQuoteForBase(tradePool, quoteCoin=F_rest, minOut=fill.amountBase, deepCoin?)
+  split exact fill.amountQuote from F -> tradeIn  // borrowed holds 0.1% buffer remainder
+  swapQuoteForBase(tradePool, quoteCoin=tradeIn, minOut=fill.amountBase, deepCoin?)
     -> [baseOut, quoteLeft, deepLeft]
-  split exact aggQuote.amountIn from baseOut -> aggIn   // aborts if baseOut < amountIn
+  split exact aggQuote.amountIn from baseOut -> aggIn   // aborts if book moved
   aggregator.buildLeg(tx, aggIn) -> quoteFromAgg
-  merge quoteFromAgg + quoteLeft (+ leftover deep dust -> transfer to wallet)
+  merge quoteFromAgg + quoteLeft + borrowed  // buffer remainder returns to repay, PnL-neutral
 direction sellOnDeepBook:
   split exact aggQuote.amountIn from F -> aggIn
   aggregator.buildLeg(tx, aggIn) -> baseFromAgg
@@ -1111,18 +1112,22 @@ export class Executor {
 - [ ] **Step 5: Write scripts/smoke-arb.ts** — build + devInspect a real (probably unprofitable) arb tx with guard 0
 
 ```typescript
-// Builds a real arb PTB for SUI_USDC (direction buyOnDeepBook) sized at tier-0
-// with profit guard forced to 0 so it should SUCCEED in devInspect even with no edge.
+// Builds a real arb PTB (direction buyOnDeepBook) sized at tier-0.
+// Pass criterion: all legs execute; a revert at the repay split
+// (InsufficientCoinBalance in the final commands) is EXPECTED for a
+// no-edge roundtrip — fees make repay impossible without a real arb
+// edge; only build-time errors or aborts before the repay (other than
+// book-move aborts in the trade leg) indicate composition bugs.
 import { DeepBook } from "../src/deepbook.ts";
 import { Aggregator } from "../src/aggregator.ts";
 import { Executor } from "../src/executor.ts";
 import { walkTiers } from "../src/book.ts";
-import { PAIRS, SETTINGS, toRaw } from "../src/config.ts";
+import { PAIRS, toRaw } from "../src/config.ts";
 
-const ADDRESS = process.env.SMOKE_ADDRESS ?? "0x...any funded address for devInspect gas...";
+const ADDRESS = process.env.SMOKE_ADDRESS ?? "0x7777777777777777777777777777777777777777777777777777777777777777";
 const pair = PAIRS.find((p) => p.poolKey === "SUI_USDC")!;
 const db = new DeepBook(ADDRESS);
-const agg = new Aggregator();
+const agg = new Aggregator(db.client);
 const ex = new Executor(db, agg, null, ADDRESS);
 
 const book = await db.fetchBook(pair);
@@ -1140,8 +1145,8 @@ console.log(result);
 
 - [ ] **Step 6: Run smoke**
 
-Run: `SMOKE_ADDRESS=<your address> bun run scripts/smoke-arb.ts`
-Expected: `{ status: "success", detail: "DRY ok" }` — flashloan + DeepBook leg + agg leg + repay composes and simulates. A `revert` with a price/slippage error is acceptable signal too (composition correct, market moved); an `error` (build failure) is NOT — fix before continuing. Also run once with a non-whitelisted pair (e.g. WAL_USDC, deepFeeQuote estimated via `db.deepPerBase` × DEEP price) to verify the DEEP fee leg path.
+Run: `bun run scripts/smoke-arb.ts` (no SMOKE_ADDRESS needed; defaults to a syntactically-valid non-system address).
+Pass criterion: all legs execute; a revert at the repay split (InsufficientCoinBalance in the final commands) is EXPECTED for a no-edge roundtrip — fees make repay impossible without a real arb edge; only build-time errors or aborts before the repay (other than book-move aborts in the trade leg) indicate composition bugs. Also run with `SMOKE_POOL=DEEP_USDC` to exercise the DEEP fee leg path.
 
 - [ ] **Step 7: Commit**
 

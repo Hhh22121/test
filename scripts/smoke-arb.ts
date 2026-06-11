@@ -1,17 +1,20 @@
-// Builds a real arb PTB (direction buyOnDeepBook) sized at tier-0 with profit
-// guard forced to 0 so it should SUCCEED in devInspect even with no real edge.
-// Runs for SUI_USDC (DEEP-fee pool) — exercises the DEEP fee leg too.
+// Builds a real arb PTB (direction buyOnDeepBook) sized at tier-0.
+// Pass criterion: all legs execute; a revert at the repay split
+// (InsufficientCoinBalance in the final commands) is EXPECTED for a
+// no-edge roundtrip — fees make repay impossible without a real arb
+// edge; only build-time errors or aborts before the repay (other than
+// book-move aborts in the trade leg) indicate composition bugs.
 import { DeepBook } from "../src/deepbook.ts";
 import { Aggregator } from "../src/aggregator.ts";
 import { Executor } from "../src/executor.ts";
 import { walkTiers } from "../src/book.ts";
 import { PAIRS, toRaw } from "../src/config.ts";
 
-const ADDRESS = process.env.SMOKE_ADDRESS ?? "0x0000000000000000000000000000000000000000000000000000000000000000";
+const ADDRESS = process.env.SMOKE_ADDRESS ?? "0x7777777777777777777777777777777777777777777777777777777777777777";
 const poolKey = process.env.SMOKE_POOL ?? "SUI_USDC";
 const pair = PAIRS.find((p) => p.poolKey === poolKey)!;
 const db = new DeepBook(ADDRESS);
-const agg = new Aggregator();
+const agg = new Aggregator(db.client);
 const ex = new Executor(db, agg, null, ADDRESS);
 
 const book = await db.fetchBook(pair);
