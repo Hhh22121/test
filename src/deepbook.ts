@@ -43,6 +43,7 @@ export class DeepBook {
 
   /** DEEP needed per 1 base unit traded (cached SETTINGS.deepRequiredRefreshMs). */
   async deepPerBase(pair: PairConfig, probeBase: number): Promise<number> {
+    if (probeBase <= 0) throw new RangeError("probeBase must be > 0");
     const hit = this.#deepPerBase.get(pair.poolKey);
     if (hit && Date.now() - hit.at < SETTINGS.deepRequiredRefreshMs) return hit.value;
     if (await this.isWhitelisted(pair.poolKey)) {
