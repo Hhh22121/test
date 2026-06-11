@@ -7,10 +7,10 @@ import { SETTINGS } from "./config.ts";
 
 // bluefin7k uses an allowlist; exclude deepbook_v3 (and bluefinx RFQ which can't compose)
 const B7K_SOURCES = [
-  "suiswap","turbos","cetus","bluemove","kriya","kriya_v3","aftermath",
-  "flowx","flowx_v3","bluefin","springsui","obric","stsui","steamm",
-  "steamm_oracle_quoter","steamm_oracle_quoter_v2","magma","haedal_pmm",
-  "momentum","fullsail","cetus_dlmm","ferra_dlmm","ferra_clmm",
+  "suiswap", "turbos", "cetus", "bluemove", "kriya", "kriya_v3", "aftermath",
+  "flowx", "flowx_v3", "bluefin", "springsui", "obric", "stsui", "steamm",
+  "steamm_oracle_quoter", "steamm_oracle_quoter_v2", "magma", "haedal_pmm",
+  "momentum", "fullsail", "cetus_dlmm", "ferra_dlmm", "ferra_clmm",
 ] as const;
 
 export class Aggregator {
@@ -18,7 +18,6 @@ export class Aggregator {
 
   constructor() {
     this.#meta = new MetaAg({
-      fullnodeUrl: SETTINGS.rpcUrl,
       slippageBps: SETTINGS.slippageBps,
       providers: {
         [EProvider.BLUEFIN7K]: { sources: [...B7K_SOURCES] as any },
@@ -57,6 +56,12 @@ export class Aggregator {
    * Returns the coin-out TransactionObjectArgument (must be consumed by caller).
    */
   buildLeg(tx: Transaction, signer: string, cached: CachedQuote, coinIn: TransactionObjectArgument): Promise<TransactionObjectArgument> {
-    return this.#meta.swap({ quote: cached.meta as any, signer, tx, coinIn }, SETTINGS.slippageBps);
+    // Use composeSlippageBps (not slippageBps) here: the 7K SDK's second settle::settle
+    // call enforces minAmount = rawAmountOut * (1 - bps/10000) at devInspect time, which is
+    // ~3 seconds after the quote was fetched. Oracle-based CLMM pools (Bluefin7K route)
+    // re-price during buildTx via updatePythPriceFeedsIfAny, causing the actual on-chain
+    // output to land ~3% below the quoted value. 30 bps aborts every time; 500 bps gives
+    // headroom for that drift while still providing meaningful protection.
+    return this.#meta.swap({ quote: cached.meta as any, signer, tx, coinIn }, SETTINGS.composeSlippageBps);
   }
 }

@@ -39,7 +39,8 @@ export const SETTINGS = {
   quoteTtlFireMs: 3_000,
   quoteTtlDetectMs: 5_000,
   aggTimeoutMs: 1_500,
-  slippageBps: 30,                  // aggregator leg minOut buffer
+  slippageBps: 30,                  // aggregator quote-comparison buffer (not used in PTB)
+  composeSlippageBps: 500,          // PTB settle tolerance: covers ~3% oracle drift during buildTx
   minNetProfit: 0,                  // human quote units, on top of gas (loose threshold)
   profitGuardRatio: 0.3,            // on-chain guard keeps >= 30% of expected profit
   gasBudgetSui: 0.05,
