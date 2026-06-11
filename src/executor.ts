@@ -59,7 +59,9 @@ export class Executor {
       const [tradeIn] = tx.splitCoins(borrowed, [toRaw(op.fill.amountQuote, funding.decimals)]);
       const [baseOut, quoteLeft, deepLeft] = tx.add(this.deepbook.swapQuoteForBase({
         poolKey: pair.poolKey, amount: op.fill.amountQuote,
-        minOut: op.fill.amountBase, quoteCoin: tradeIn, deepCoin,
+        // fee-aware floor: on-chain output lands below the walked base by the taker
+        // fee + lot rounding; minBaseOut accounts for that (fallback: legacy walk value)
+        minOut: op.minBaseOut ?? op.fill.amountBase, quoteCoin: tradeIn, deepCoin,
       }));
       const [aggIn] = tx.splitCoins(baseOut, [op.aggQuote.amountIn]); // aborts if book moved
       const quoteFromAgg = await this.agg.buildLeg(tx, this.address, op.aggQuote, aggIn);

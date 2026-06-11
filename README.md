@@ -43,7 +43,7 @@ Logs go to `logs/out.log` (stdout) and `logs/err.log` (stderr); pm2 creates the 
 **Going live** (DRY_RUN=false):
 1. Fund the wallet with **1–2 SUI for gas** (no trading capital needed; flashloans fund all trades).
 2. Set `DRY_RUN=false` in `.env`.
-3. **Calibration:** Run DRY_RUN for a few hours first. Check console `[stats]` lines — only go live when you see a meaningful success rate (e.g., ≥5% execution ratio). If most detected edges fail on simulation, raise `minNetProfit` in `src/config.ts` to filter phantom edges (aggregator quotes can overstate output ~2% on oracle-repriced routes due to Pyth price updates during route buildTx).
+3. **Calibration:** Run DRY_RUN for a few hours first. Check console `[stats]` lines — only go live when you see a meaningful success rate (e.g., ≥5% execution ratio). If most detected edges fail on simulation, raise `minNetProfit` in `src/config.ts` to filter phantom edges (aggregator quotes can overstate output ~2% on oracle-repriced routes due to Pyth price updates during route buildTx). Note: the `expectedProfitMixed` stat is *expected* profit in mixed quote units (USDC + SUI summed), not realized PnL.
 4. Each reverted trade costs ~0.01–0.05 SUI in gas. Per-pair cooldown (3 reverts → 30s pause) caps the burn rate if the market is choppy.
 
 ## Settings Reference
@@ -89,17 +89,17 @@ All three should complete without errors; `smoke-arb.ts` expects a simulation re
 ## Architecture
 
 **Core modules:**
-- **config**: environment, pair/token registry, flashloan pool map, settings (see Settings Reference above)
-- **types**: shared TS interfaces (Order, Book, Quote, etc.)
-- **book**: fetch and cache DeepBook orderbooks; whitelist check for DEEP-fee pools
-- **quoteCache**: background refresh of aggregator quotes; async priority queue for request debouncing
-- **profit**: compute net profit from bid/ask spreads and gas; oracle price fallback
-- **guards**: on-chain (limit_order) and off-chain (max/min_out checks) safety guards
-- **deepbook**: DeepBook V3 client wrapper; decode orderbook events; price/depth aggregation
-- **aggregator**: 7K MetaAg SDK client; route builder for base→quote via Bluefin 7K, Cetus, FlowX
-- **detector**: compare DeepBook mid + depths vs aggregator best routes; signal dispatch
-- **executor**: PTB builder; flashloan, swap, repay flow; guard assembly; devInspect or sign+send
-- **watcher**: on-chain event listener; book update triggers
-- **index**: main loop; top-level orchestration
+- **config**: pair/token registry, flashloan pool map, settings (see Settings Reference above), unit helpers
+- **types**: shared TS interfaces (PairConfig, Book, CachedQuote, Opportunity…)
+- **book**: pure depth-walk sizing math (`walkTiers`, `floorToLot`) — derives trade size from orderbook depth tiers
+- **quoteCache**: two-band-TTL cache of aggregator quotes (≤3s usable to fire, ≤5s for detection only)
+- **profit**: pure net-profit math and best-candidate selection
+- **guards**: per-pair fire lock + revert cooldown (3 reverts → 30s)
+- **deepbook**: DeepBook V3 SDK wrapper — orderbook fetch, whitelist/taker-fee/DEEP-fee info, flashloan + swap PTB leg builders
+- **aggregator**: 7K MetaAg wrapper quoting bluefin7k/cetus/flowx in parallel (DeepBook excluded from routing), composes the agg swap leg into the PTB
+- **detector**: compares DeepBook book fills vs cached aggregator quotes across direction × depth tier; fee-aware sizing
+- **executor**: atomic PTB assembly — flashloan borrow, two swap legs, repay, on-chain profit guard; devInspect or sign+send
+- **watcher**: cursor-based DeepBook fill-event polling, per-pair debounced triggers. *Note: v1 triggers on every fill (debounced 500ms); the spec's per-trade USD size threshold is not implemented yet.*
+- **index**: main loop — staggered per-pair refresh, quote cache priming, trigger handling, stats
 
 Design history and architectural rationale in `docs/superpowers/specs/` and `docs/superpowers/plans/`.

@@ -15,6 +15,8 @@ export class DeepBook {
   #whitelisted = new Map<string, boolean>();
   // deepRequired per 1 base unit, refreshed slowly; scaled linearly by callers
   #deepPerBase = new Map<string, { value: number; at: number }>();
+  // taker fee rate per pool (fraction, e.g. 0.001); cached forever (governance changes are rare)
+  #takerFeeRate = new Map<string, number>();
 
   constructor(address: string) {
     this.client = new SuiJsonRpcClient({ url: SETTINGS.rpcUrl, network: "mainnet" });
@@ -39,6 +41,17 @@ export class DeepBook {
       this.#whitelisted.set(poolKey, await this.db.whitelisted(poolKey));
     }
     return this.#whitelisted.get(poolKey)!;
+  }
+
+  /** Taker fee rate for a pool (fraction, e.g. 0.001). Cached forever — fee changes
+   *  are rare governance events; bot restarts will pick them up. Whitelisted pools
+   *  return the SDK-reported value (which is zero for them). */
+  async takerFeeRate(poolKey: string): Promise<number> {
+    if (this.#takerFeeRate.has(poolKey)) return this.#takerFeeRate.get(poolKey)!;
+    const params = await this.db.poolTradeParams(poolKey);
+    const rate = Number(params.takerFee);
+    this.#takerFeeRate.set(poolKey, rate);
+    return rate;
   }
 
   /** DEEP needed per 1 base unit traded (cached SETTINGS.deepRequiredRefreshMs). */

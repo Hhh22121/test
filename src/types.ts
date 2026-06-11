@@ -47,4 +47,8 @@ export interface Opportunity {
   expectedProfitQuote: number; // human quote units, net of fees but EXCLUDING gas (on-chain guard baseline; gas is paid from the gas coin)
   deepFeeQuote: number;        // quote spent buying DEEP for fees (0 if whitelisted)
   detectedAt: number;
+  /** Fee-adjusted minimum base out for the DeepBook buy leg (human units).
+   *  Accounts for taker fee + 2-lot safety shave. If absent, executor falls back
+   *  to fill.amountBase (old behaviour, used by smoke scripts that construct ops directly). */
+  minBaseOut?: number;
 }

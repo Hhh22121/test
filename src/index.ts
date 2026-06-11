@@ -5,7 +5,7 @@ import { QuoteCache } from "./quoteCache.ts";
 import { PairGuard } from "./guards.ts";
 import { findOpportunity } from "./detector.ts";
 import { EventRouter, Watcher } from "./watcher.ts";
-import { walkTiers } from "./book.ts";
+import { walkTiers, floorToLot } from "./book.ts";
 import { PAIRS, SETTINGS, getKeypair, toRaw } from "./config.ts";
 import type { Book, PairConfig } from "./types.ts";
 
@@ -21,7 +21,9 @@ const cache = new QuoteCache({ fireTtlMs: SETTINGS.quoteTtlFireMs, detectTtlMs: 
 const guard = new PairGuard({ maxReverts: SETTINGS.cooldownAfterReverts, cooldownMs: SETTINGS.cooldownMs });
 
 const books = new Map<string, Book>();
-const stats = { checks: 0, opportunities: 0, fired: 0, success: 0, revert: 0, error: 0, profitQuote: 0 };
+// expectedProfitMixed: sum of EXPECTED profit on successful fires, in mixed quote
+// units (USDC + SUI added together) — a rough dashboard signal, not realized PnL
+const stats = { checks: 0, opportunities: 0, fired: 0, success: 0, revert: 0, error: 0, expectedProfitMixed: 0 };
 
 const midOf = (key: string) => {
   const b = books.get(key);
@@ -45,15 +47,21 @@ async function refreshPair(pair: PairConfig): Promise<void> {
   const cap = SETTINGS.capQuote[pair.quote.symbol as "USDC" | "SUI"];
   const [askFill] = walkTiers(book.asks, "ask", [midBps], cap, pair.lotSizeBase, pair.minSizeBase);
   const [bidFill] = walkTiers(book.bids, "bid", [midBps], cap, pair.lotSizeBase, pair.minSizeBase);
+  // prime the buy side at the fee-adjusted base so the cached amountIn matches the
+  // detector's desiredAggIn and avoids systematic `scaled` re-quotes at fire time
+  const fee = await db.takerFeeRate(pair.poolKey).catch(() => 0.001);
+  const askEff = askFill
+    ? floorToLot(askFill.amountBase * (1 - fee), pair.lotSizeBase) - 2 * pair.lotSizeBase
+    : 0;
   await Promise.all([
-    askFill && agg.quoteBest(pair.base.type, pair.quote.type, toRaw(askFill.amountBase, pair.base.decimals))
+    askFill && askEff >= pair.minSizeBase && agg.quoteBest(pair.base.type, pair.quote.type, toRaw(askEff, pair.base.decimals))
       .then((q) => q && cache.put(`${pair.poolKey}:buyOnDeepBook`, [q])).catch(() => {}),
     bidFill && agg.quoteBest(pair.quote.type, pair.base.type, toRaw(bidFill.amountQuote, pair.quote.decimals))
       .then((q) => q && cache.put(`${pair.poolKey}:sellOnDeepBook`, [q])).catch(() => {}),
   ]);
 }
 
-function detectorCtx(pair: PairConfig, deepPerBase: number) {
+function detectorCtx(pair: PairConfig, deepPerBase: number, takerFeeRate: number) {
   return {
     now: Date.now(),
     gasQuote: gasInQuote(pair.quote.symbol),
@@ -62,6 +70,7 @@ function detectorCtx(pair: PairConfig, deepPerBase: number) {
     capQuote: SETTINGS.capQuote[pair.quote.symbol as "USDC" | "SUI"],
     tiersBps: SETTINGS.depthTiersBps,
     minNetProfit: SETTINGS.minNetProfit,
+    takerFeeRate,
   };
 }
 
@@ -70,7 +79,8 @@ async function checkAndFire(pair: PairConfig): Promise<void> {
   const book = books.get(pair.poolKey);
   if (!book || Date.now() - book.fetchedAt > 10_000) return;
   const deepPerBase = await db.deepPerBase(pair, Math.max(pair.minSizeBase * 10, 1)).catch(() => 0);
-  const op = findOpportunity(pair, book, cache, detectorCtx(pair, deepPerBase));
+  const takerFeeRate = await db.takerFeeRate(pair.poolKey).catch(() => 0.001); // conservative fallback
+  const op = findOpportunity(pair, book, cache, detectorCtx(pair, deepPerBase, takerFeeRate));
   if (!op) return;
   stats.opportunities++;
 
@@ -86,7 +96,7 @@ async function checkAndFire(pair: PairConfig): Promise<void> {
       const fresh = await agg.quoteBest(inType, outType, op.desiredAggIn);
       if (!fresh) return;
       cache.put(`${pair.poolKey}:${op.direction}`, [fresh]);
-      const re = findOpportunity(pair, book, cache, detectorCtx(pair, deepPerBase));
+      const re = findOpportunity(pair, book, cache, detectorCtx(pair, deepPerBase, takerFeeRate));
       // Note: the re-run may pick a different (direction, tier) than the candidate
       // that prompted the re-quote; the on-chain guard bounds any staleness risk.
       if (!re || re.scaled) return; // still mis-sized -> give up this round
@@ -97,7 +107,7 @@ async function checkAndFire(pair: PairConfig): Promise<void> {
     const r = await executor.execute(live);
     if (r.status === "success") {
       guard.onSuccess(pair.poolKey);
-      stats.success++; stats.profitQuote += live.expectedProfitQuote;
+      stats.success++; stats.expectedProfitMixed += live.expectedProfitQuote;
       console.log(`[FIRE:OK] ${pair.poolKey} ${live.direction} net~${live.net.toFixed(4)} ${pair.quote.symbol} | ${r.detail}`);
     } else {
       guard.onRevert(pair.poolKey, Date.now());

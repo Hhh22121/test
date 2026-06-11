@@ -7,7 +7,7 @@
 import { DeepBook } from "../src/deepbook.ts";
 import { Aggregator } from "../src/aggregator.ts";
 import { Executor } from "../src/executor.ts";
-import { walkTiers } from "../src/book.ts";
+import { walkTiers, floorToLot } from "../src/book.ts";
 import { PAIRS, toRaw } from "../src/config.ts";
 
 const ADDRESS = process.env.SMOKE_ADDRESS ?? "0x7777777777777777777777777777777777777777777777777777777777777777";
@@ -20,7 +20,12 @@ const ex = new Executor(db, agg, null, ADDRESS);
 const book = await db.fetchBook(pair);
 const [fill] = walkTiers(book.asks, "ask", [0], 1000, pair.lotSizeBase, pair.minSizeBase);
 if (!fill) throw new Error("empty book tier");
-const aggQuote = await agg.quoteBest(pair.base.type, pair.quote.type, toRaw(fill.amountBase, pair.base.decimals));
+
+// fee-aware effective base (same computation as the detector): taker fee + 2-lot shave
+const takerFeeRate = await db.takerFeeRate(pair.poolKey);
+const minBaseOut = floorToLot(fill.amountBase * (1 - takerFeeRate), pair.lotSizeBase) - 2 * pair.lotSizeBase;
+if (minBaseOut < pair.minSizeBase) throw new Error("tier too small after fee shave");
+const aggQuote = await agg.quoteBest(pair.base.type, pair.quote.type, toRaw(minBaseOut, pair.base.decimals));
 if (!aggQuote) throw new Error("no agg quote");
 
 // estimate DEEP fee cost in quote units (whitelisted pools -> 0)
@@ -29,9 +34,9 @@ const deepBook = await db.fetchBook(PAIRS.find((p) => p.poolKey === (pair.quote.
 const deepMid = deepBook.bids[0] && deepBook.asks[0] ? (deepBook.bids[0].price + deepBook.asks[0].price) / 2 : 0;
 const deepFeeQuote = deepPerBase * fill.amountBase * deepMid * 1.1;
 
-console.log(`pair=${pair.poolKey} fill base=${fill.amountBase} quote=${fill.amountQuote} aggIn=${aggQuote.amountIn} deepFeeQuote=${deepFeeQuote}`);
+console.log(`pair=${pair.poolKey} fill base=${fill.amountBase} quote=${fill.amountQuote} minBaseOut=${minBaseOut} aggIn=${aggQuote.amountIn} deepFeeQuote=${deepFeeQuote}`);
 const result = await ex.execute({
-  pair, direction: "buyOnDeepBook", fill, aggQuote,
+  pair, direction: "buyOnDeepBook", fill, aggQuote, minBaseOut,
   expectedProfitQuote: 0, deepFeeQuote, detectedAt: Date.now(),
 });
 console.log(result);

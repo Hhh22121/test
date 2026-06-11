@@ -1,6 +1,14 @@
 import type { BookLevel, TierFill } from "./types.ts";
 
 /**
+ * Round `amount` down to the nearest lot boundary.
+ * The +1e-9 epsilon recovers fp drift on true multiples (same pattern as walkTiers).
+ */
+export function floorToLot(amount: number, lot: number): number {
+  return Math.floor(amount / lot + 1e-9) * lot;
+}
+
+/**
  * Walk one side of the book and compute fill amounts per depth tier.
  * - levels: asks ascending or bids descending (as returned by deepbook.ts)
  * - side "ask": buying base with quote (amountQuote = quote spent)
