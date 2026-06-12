@@ -300,6 +300,84 @@ describe("quotePath — null on zero amounts", () => {
 });
 
 // ---------------------------------------------------------------------------
+// quotePath / bestRoute — onTickDataGap callback
+// ---------------------------------------------------------------------------
+
+/** No ticks, tiny window, non-zero liquidity → insufficientTickData on a big input. */
+function tinyWindowState(): ClmmPoolState {
+  return {
+    kind: "clmm",
+    sqrtPriceX64: sqrtPriceAtTick(0),
+    liquidity: 1_000_000_000_000n,
+    tickCurrent: 0,
+    tickSpacing: 1,
+    feeRate: 2500n,
+    ticks: [],
+    tickWindowLo: -1,
+    tickWindowHi: 1,
+  };
+}
+
+describe("quotePath — onTickDataGap callback", () => {
+  test("insufficientTickData → callback invoked with the failing poolId", () => {
+    const store = makeStore({ "clmm-pool": { state: tinyWindowState(), fetchedAt: FRESH } });
+    const gaps: string[] = [];
+    const result = quotePath(
+      [makeClmmHop("clmm-pool", true)],
+      1_000_000_000_000n,
+      store,
+      NOW,
+      (id) => gaps.push(id),
+    );
+    expect(result).toBeNull();
+    expect(gaps).toEqual(["clmm-pool"]);
+  });
+
+  test("zeroLiquidity → callback NOT invoked", () => {
+    const badClmm: ClmmPoolState = {
+      kind: "clmm",
+      sqrtPriceX64: sqrtPriceAtTick(0),
+      liquidity: 0n,
+      tickCurrent: 0,
+      tickSpacing: 60,
+      feeRate: 2500n,
+      ticks: [],
+      tickWindowLo: -60,
+      tickWindowHi: 60,
+    };
+    const store = makeStore({ "clmm-pool": { state: badClmm, fetchedAt: FRESH } });
+    const gaps: string[] = [];
+    const result = quotePath(
+      [makeClmmHop("clmm-pool", true)],
+      1_000_000_000n,
+      store,
+      NOW,
+      (id) => gaps.push(id),
+    );
+    expect(result).toBeNull();
+    expect(gaps).toEqual([]);
+  });
+
+  test("bestRoute threads onTickDataGap through to quotePath", () => {
+    const store = makeStore({
+      "clmm-gap": { state: tinyWindowState(), fetchedAt: FRESH },
+      "clmm-good": { state: freshClmmState(), fetchedAt: FRESH },
+    });
+    const gapPath: Hop[] = [makeClmmHop("clmm-gap", true)];
+    const goodPath: Hop[] = [makeClmmHop("clmm-good", true)];
+    const gaps: string[] = [];
+
+    // 1e9: blows the gap pool's ±1-tick window but fits inside the good pool's
+    const result = bestRoute([gapPath, goodPath], 1_000_000_000n, store, NOW, (id) =>
+      gaps.push(id),
+    );
+    expect(gaps).toEqual(["clmm-gap"]);
+    expect(result).not.toBeNull();
+    expect(result!.path).toBe(goodPath);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // quotePath — CLMM happy path
 // ---------------------------------------------------------------------------
 

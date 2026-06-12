@@ -37,7 +37,7 @@ export interface CachedQuote {
   provider: string;
   amountIn: bigint;     // raw units
   amountOut: bigint;    // raw units
-  meta: unknown;        // the original MetaQuote (needed to build the swap leg)
+  meta: unknown;        // RouteMeta for the local router (needed to build the swap leg)
   quotedAt: number;     // ms epoch
 }
 

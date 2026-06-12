@@ -54,16 +54,20 @@ export interface PathResult {
  *   - CLMM result not ok (insufficientTickData / zeroLiquidity)
  *   - running amountIn/amountOut hits 0
  *
- * @param hops      ordered hop list (from enumeratePaths)
- * @param amountIn  raw amount of the first token
- * @param store     pool state store (or stub)
- * @param now       epoch ms; defaults to Date.now() (injectable for tests)
+ * @param hops          ordered hop list (from enumeratePaths)
+ * @param amountIn      raw amount of the first token
+ * @param store         pool state store (or stub)
+ * @param now           epoch ms; defaults to Date.now() (injectable for tests)
+ * @param onTickDataGap invoked with the poolId when a CLMM hop returns
+ *                      insufficientTickData (so the caller can invalidate the
+ *                      pool's tick directory for re-discovery)
  */
 export function quotePath(
   hops: Hop[],
   amountIn: bigint,
   store: StoreView,
   now: number = Date.now(),
+  onTickDataGap?: (poolId: string) => void,
 ): PathResult | null {
   if (hops.length === 0) return null;
 
@@ -97,7 +101,11 @@ export function quotePath(
     } else {
       // CLMM
       const result = clmmQuoteOut(st as ClmmPoolState, running, hop.aToB);
-      if (!result.ok) return null; // insufficientTickData or zeroLiquidity
+      if (!result.ok) {
+        // insufficientTickData or zeroLiquidity
+        if (result.reason === "insufficientTickData") onTickDataGap?.(poolId);
+        return null;
+      }
       amountOut = result.amountOut;
     }
 
@@ -127,11 +135,12 @@ export function bestRoute(
   amountIn: bigint,
   store: StoreView,
   now: number = Date.now(),
+  onTickDataGap?: (poolId: string) => void,
 ): RouteResult | null {
   let best: RouteResult | null = null;
 
   for (const path of paths) {
-    const result = quotePath(path, amountIn, store, now);
+    const result = quotePath(path, amountIn, store, now, onTickDataGap);
     if (!result) continue;
     if (!best || result.amountOut > best.amountOut) {
       best = { ...result, path };

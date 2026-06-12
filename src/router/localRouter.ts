@@ -142,7 +142,11 @@ export class LocalRouter implements RouterLike {
 
     // Capture a single clock snapshot for consistent staleness checks across all hops.
     const now = Date.now();
-    const route = bestRoute(paths, amountIn, this.store, now);
+    // insufficientTickData → drop the pool's tick directory so the next
+    // refreshPool re-discovers it (idempotent; refresh is ~10 s away).
+    const route = bestRoute(paths, amountIn, this.store, now, (poolId) =>
+      this.store.invalidateTicks(poolId),
+    );
     if (!route) return null;
 
     const poolIds = route.perHop.map((h) => h.poolId);

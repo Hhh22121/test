@@ -131,7 +131,7 @@ The local router (`src/router/`) replaces the external HTTP aggregator entirely.
 - **~10 s poll fallback:** a round-robin `setInterval` refreshes one pool per tick (interval = `statePollMs / numPools`), so each of the 12 pools is refreshed from RPC roughly every `statePollMs` (10 s) regardless of event activity.
 - **Staleness bands:** `quotedAt` = oldest pool-state `fetchedAt` on the route. `quoteTtlFireMs = 10 s` gates execution; `quoteTtlDetectMs = 30 s` gates detection. `stateDetectMs = 30 s` hard-gates quoting: `quotePath` returns null if any pool on the route is older.
 
-**Tick window:** CLMM pools cache `SETTINGS.tickWindow = 30` initialized ticks each side of `tickCurrent`. A quote that walks outside this window returns `insufficientTickData` (null quote for that path). If a swap event moves `tickCurrent` outside the cached window the pool is marked dirty; the next `refreshPool` re-discovers the tick directory.
+**Tick window:** CLMM pools cache `SETTINGS.tickWindow = 30` initialized ticks each side of `tickCurrent`. A quote that walks outside this window returns `insufficientTickData` (null quote for that path) and invalidates the pool's tick directory, so the next `refreshPool` re-discovers it (picking up ticks initialized after startup). If a swap event moves `tickCurrent` outside the cached window the pool is marked dirty; the next `refreshPool` re-fetches the window from the cached directory.
 
 **SEND caveat:** SEND has no viable DEX pool in the router universe. `SEND_USDC` paths are empty at construction; the startup routability log prints `[router] SEND: NOT routable` — this is expected. The DeepBook SEND_USDC pair still appears in `PAIRS` and participates in the book loop, but `quoteBest` always returns null for SEND directions.
 

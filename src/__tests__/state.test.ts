@@ -3,8 +3,9 @@ import { PoolStateStore, type ClmmPoolState, type AmmPoolState } from "../router
 import { sqrtPriceAtTick } from "../router/math/clmm.ts";
 import type { RouterPool } from "../router/pools.ts";
 
-// RPC paths (refreshPool / tick discovery) are covered by scripts/smoke-pools.ts;
-// these tests cover the store's pure parts with a stub client.
+// Live RPC paths are covered by scripts/smoke-pools.ts; these tests cover the
+// store's pure parts with a stub client, plus refreshPool's tick-directory
+// caching / halted-pool flagging with a fake counting RPC (below).
 const stubClient = {} as any;
 
 const CETUS_POOL: RouterPool = {
@@ -304,5 +305,115 @@ describe("invalidateTicks", () => {
     expect(store.isDirty(CETUS_POOL.poolId)).toBe(false);
     store.invalidateTicks(CETUS_POOL.poolId);
     expect(store.isDirty(CETUS_POOL.poolId)).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// refreshPool — fake counting RPC (tick re-discovery + halted pools)
+// ---------------------------------------------------------------------------
+
+/** Cetus Pool<A,B> content as returned by sui_getObject showContent. */
+function cetusPoolContent(flags: { paused: boolean }) {
+  return {
+    dataType: "moveObject",
+    type: "0xpkg::pool::Pool<0xa::a::A, 0xb::b::B>",
+    fields: {
+      current_sqrt_price: sqrtPriceAtTick(0).toString(),
+      liquidity: "1000",
+      current_tick_index: { fields: { bits: 0 } },
+      fee_rate: "2500",
+      is_pause: flags.paused,
+      tick_manager: {
+        fields: {
+          tick_spacing: "60",
+          ticks: { fields: { id: { id: "0xtickparent" } } },
+        },
+      },
+    },
+  };
+}
+
+/** FlowX v3 Pool<X,Y> content as returned by sui_getObject showContent. */
+function v3PoolContent(flags: { locked: boolean }) {
+  return {
+    dataType: "moveObject",
+    type: "0xpkg::pool::Pool<0xa::a::A, 0xb::b::B>",
+    fields: {
+      sqrt_price: sqrtPriceAtTick(0).toString(),
+      liquidity: "1000",
+      tick_index: { fields: { bits: 0 } },
+      tick_spacing: "60",
+      swap_fee_rate: "3000",
+      locked: flags.locked,
+      ticks: { fields: { id: { id: "0xtickparent" } } },
+    },
+  };
+}
+
+/** Fake RPC: serves `content`, counts calls, empty tick directory. */
+function fakeRpc(content: () => any) {
+  const counters = { getObject: 0, getDynamicFields: 0, multiGetObjects: 0 };
+  const rpc = {
+    async getObject() {
+      counters.getObject++;
+      return { data: { content: content() } };
+    },
+    async getDynamicFields() {
+      counters.getDynamicFields++;
+      return { data: [], hasNextPage: false, nextCursor: null };
+    },
+    async multiGetObjects() {
+      counters.multiGetObjects++;
+      return [];
+    },
+  };
+  return { rpc, counters };
+}
+
+describe("refreshPool — tick directory caching and re-discovery", () => {
+  test("directory discovered once, reused, and re-discovered after invalidateTicks", async () => {
+    const flags = { paused: false };
+    const { rpc, counters } = fakeRpc(() => cetusPoolContent(flags));
+    const store = new PoolStateStore(rpc as any, [CETUS_POOL]);
+
+    await store.refreshPool(CETUS_POOL);
+    expect(counters.getDynamicFields).toBe(1); // first refresh paginates the directory
+
+    await store.refreshPool(CETUS_POOL);
+    expect(counters.getDynamicFields).toBe(1); // cached — no re-discovery
+
+    store.invalidateTicks(CETUS_POOL.poolId);
+    expect(store.isDirty(CETUS_POOL.poolId)).toBe(true);
+
+    await store.refreshPool(CETUS_POOL);
+    expect(counters.getDynamicFields).toBe(2); // dropped directory re-discovered
+    expect(store.isDirty(CETUS_POOL.poolId)).toBe(false); // refresh cleared dirty
+  });
+});
+
+describe("refreshPool — halted pools stay dirty (skipped by quotePath)", () => {
+  test("cetus is_pause marks dirty; cleared once un-paused", async () => {
+    const flags = { paused: true };
+    const { rpc } = fakeRpc(() => cetusPoolContent(flags));
+    const store = new PoolStateStore(rpc as any, [CETUS_POOL]);
+
+    const r1 = await store.refreshPool(CETUS_POOL);
+    expect(r1.halted).toBe(true);
+    expect(store.isDirty(CETUS_POOL.poolId)).toBe(true);
+
+    flags.paused = false;
+    const r2 = await store.refreshPool(CETUS_POOL);
+    expect(r2.halted).toBe(false);
+    expect(store.isDirty(CETUS_POOL.poolId)).toBe(false);
+  });
+
+  test("flowx_v3 locked marks dirty", async () => {
+    const flags = { locked: true };
+    const { rpc } = fakeRpc(() => v3PoolContent(flags));
+    const store = new PoolStateStore(rpc as any, [V3_POOL]);
+
+    const r = await store.refreshPool(V3_POOL);
+    expect(r.halted).toBe(true);
+    expect(store.isDirty(V3_POOL.poolId)).toBe(true);
   });
 });

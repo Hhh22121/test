@@ -167,7 +167,10 @@ export class PoolStateStore {
     }
 
     this.#entries.set(pool.poolId, { state: result.state, fetchedAt: Date.now() });
-    this.#dirty.delete(pool.poolId);
+    // Halted pools (cetus is_pause / flowx_v3 locked) stay dirty so quotePath
+    // skips them; cleared once a refresh sees the pool un-halted.
+    if (result.halted) this.#dirty.add(pool.poolId);
+    else this.#dirty.delete(pool.poolId);
     return result;
   }
 
