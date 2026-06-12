@@ -1,3 +1,5 @@
+import type { Transaction, TransactionObjectArgument } from "@mysten/sui/transactions";
+
 export interface TokenInfo {
   symbol: string;
   type: string;       // full coin type
@@ -37,6 +39,14 @@ export interface CachedQuote {
   amountOut: bigint;    // raw units
   meta: unknown;        // the original MetaQuote (needed to build the swap leg)
   quotedAt: number;     // ms epoch
+}
+
+/** Quoting+leg-building surface the executor depends on (implemented by LocalRouter). */
+export interface RouterLike {
+  quoteBest(coinTypeIn: string, coinTypeOut: string, amountIn: bigint): Promise<CachedQuote | null>;
+  buildLeg(tx: Transaction, signer: string, cached: CachedQuote, coinIn: TransactionObjectArgument): Promise<TransactionObjectArgument>;
+  /** Force-refresh the pool states backing a previously returned quote's route. */
+  ensureFresh?(meta: unknown): Promise<void>;
 }
 
 export interface Opportunity {

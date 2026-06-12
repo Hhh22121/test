@@ -1,7 +1,7 @@
 import { Transaction } from "@mysten/sui/transactions";
 import type { Ed25519Keypair } from "@mysten/sui/keypairs/ed25519";
 import type { DeepBook } from "./deepbook.ts";
-import type { Aggregator } from "./aggregator.ts";
+import type { RouterLike } from "./types.ts";
 import type { Opportunity } from "./types.ts";
 import { FLASHLOAN_POOLS, SETTINGS, toRaw } from "./config.ts";
 
@@ -20,7 +20,7 @@ export function computeBorrow(tradeQuote: number, deepCostQuote: number): number
 export class Executor {
   constructor(
     private deepbook: DeepBook,
-    private agg: Aggregator,
+    private agg: RouterLike,
     private keypair: Ed25519Keypair | null, // null in DRY_RUN
     private address: string,
   ) {}
