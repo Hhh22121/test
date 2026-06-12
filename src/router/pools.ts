@@ -6,8 +6,8 @@
  * universe as a decode / fixture target only.  A later "unused pool" routability
  * log that mentions it is EXPECTED, not a bug.
  *
- * A/B (X/Y) order below is best-effort from off-chain sources — Task 6's live
- * smoke will verify against on-chain type params and correct if needed.
+ * A/B (X/Y) order, feeRate and tickSpacing below were VERIFIED against live
+ * on-chain type params / fields by scripts/smoke-pools.ts (2026-06-12).
  */
 
 import { TOKENS } from "../config.ts";
@@ -34,11 +34,12 @@ export const IDS = {
 } as const;
 
 // ---------------------------------------------------------------------------
-// USDT placeholder — resolved from on-chain data in Task 6
+// USDT coin type — read live from the FlowX v3 USDT/USDC pool's type params
+// (sui_getObject on 0x6cb1...ea9b, 2026-06-12)
 // ---------------------------------------------------------------------------
 
-export const USDT_PLACEHOLDER =
-  "0xUSDT_RESOLVED_IN_TASK6::usdt::USDT";
+export const USDT_TYPE =
+  "0x375f70cf2ae4c00bf37117d0c85a2c71545e6ee05c4a5c7d282cd66a4504b068::usdt::USDT";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -53,7 +54,7 @@ export interface RouterPool {
   coinB:        string;  // full coin type
   feeRate:      bigint;
   feeDenom:     bigint;
-  tickSpacing?: number;  // omitted until Task 6 live smoke verifies on-chain value
+  tickSpacing?: number;  // CLMM only; verified live by scripts/smoke-pools.ts
 }
 
 // ---------------------------------------------------------------------------
@@ -70,6 +71,7 @@ export const ROUTER_POOLS: RouterPool[] = [
     coinB:    TOKENS.SUI.type,
     feeRate:  2500n,
     feeDenom: 1_000_000n,
+    tickSpacing: 60,
   },
   {
     poolId:   "0x51e883ba7c0b566a26cbc8a94cd33eb0abd418a77cc1e60ad22fd9b1f29cd2ab",
@@ -78,6 +80,7 @@ export const ROUTER_POOLS: RouterPool[] = [
     coinB:    TOKENS.SUI.type,
     feeRate:  500n,
     feeDenom: 1_000_000n,
+    tickSpacing: 10,
   },
   // --- Cetus: DEEP/SUI ---
   {
@@ -87,6 +90,7 @@ export const ROUTER_POOLS: RouterPool[] = [
     coinB:    TOKENS.SUI.type,
     feeRate:  2500n,
     feeDenom: 1_000_000n,
+    tickSpacing: 60,
   },
   {
     poolId:   "0xd978d331772a5b90d5a4781e1232d18afd12019d0c35db79e3674beeda8f9126",
@@ -95,6 +99,7 @@ export const ROUTER_POOLS: RouterPool[] = [
     coinB:    TOKENS.SUI.type,
     feeRate:  500n,
     feeDenom: 1_000_000n,
+    tickSpacing: 10,
   },
   // --- Cetus: DEEP/USDC ---
   {
@@ -104,6 +109,7 @@ export const ROUTER_POOLS: RouterPool[] = [
     coinB:    TOKENS.USDC.type,
     feeRate:  500n,
     feeDenom: 1_000_000n,
+    tickSpacing: 10,
   },
   // --- Cetus: WAL/SUI ---
   {
@@ -113,6 +119,7 @@ export const ROUTER_POOLS: RouterPool[] = [
     coinB:    TOKENS.SUI.type,
     feeRate:  2500n,
     feeDenom: 1_000_000n,
+    tickSpacing: 60,
   },
   {
     poolId:   "0xf4238fa592c9ed7f148fd091cb2c4147cb15ad81b797115ce42971923ebf6e4c",
@@ -121,6 +128,7 @@ export const ROUTER_POOLS: RouterPool[] = [
     coinB:    TOKENS.SUI.type,
     feeRate:  500n,
     feeDenom: 1_000_000n,
+    tickSpacing: 10,
   },
   // --- Cetus: IKA/SUI ---
   {
@@ -130,6 +138,7 @@ export const ROUTER_POOLS: RouterPool[] = [
     coinB:    TOKENS.SUI.type,
     feeRate:  2000n,
     feeDenom: 1_000_000n,
+    tickSpacing: 40,
   },
   // --- Cetus: NS/SUI ---
   {
@@ -139,6 +148,7 @@ export const ROUTER_POOLS: RouterPool[] = [
     coinB:    TOKENS.SUI.type,
     feeRate:  2500n,
     feeDenom: 1_000_000n,
+    tickSpacing: 60,
   },
   // --- FlowX V2: SUI/USDC ---
   {
@@ -157,15 +167,17 @@ export const ROUTER_POOLS: RouterPool[] = [
     coinB:    TOKENS.USDC.type,
     feeRate:  3000n,
     feeDenom: 1_000_000n,
+    tickSpacing: 60,
   },
-  // --- FlowX V3: USDT/USDC (placeholder — fee also TBD on-chain in Task 6) ---
+  // --- FlowX V3: USDT/USDC (coin type + fee read live; swap_fee_rate = 10) ---
   // NOTE: This pool never sits on a bot-token path; see module-level comment.
   {
     poolId:   "0x6cb109e1cc06eaa305f8fc4a6af2239d9f271e8031df0bd7da5587a8d186ea9b",
     dex:      "flowx_v3",
-    coinA:    USDT_PLACEHOLDER,
+    coinA:    USDT_TYPE,
     coinB:    TOKENS.USDC.type,
-    feeRate:  3000n,
+    feeRate:  10n,
     feeDenom: 1_000_000n,
+    tickSpacing: 1,
   },
 ];

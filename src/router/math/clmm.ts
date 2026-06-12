@@ -78,6 +78,29 @@ export function sqrtPriceAtTick(tick: number): bigint {
 }
 
 // ---------------------------------------------------------------------------
+// tickAtSqrtPrice
+// ---------------------------------------------------------------------------
+
+/**
+ * tickAtSqrtPrice returns the greatest tick t with sqrtPriceAtTick(t) <= sqrtP
+ * (binary search over the full tick range — ~20 iterations).
+ * Used to recompute tickCurrent after applying a swap event's after_sqrt_price.
+ */
+export function tickAtSqrtPrice(sqrtPriceX64: bigint): number {
+  if (sqrtPriceX64 < sqrtPriceAtTick(-MAX_TICK)) {
+    throw new Error(`tickAtSqrtPrice: sqrt price below min tick: ${sqrtPriceX64}`);
+  }
+  let lo = -MAX_TICK;
+  let hi = MAX_TICK;
+  while (lo < hi) {
+    const mid = lo + Math.ceil((hi - lo) / 2);
+    if (sqrtPriceAtTick(mid) <= sqrtPriceX64) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
+// ---------------------------------------------------------------------------
 // clmmQuoteOut
 // ---------------------------------------------------------------------------
 

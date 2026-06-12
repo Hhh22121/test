@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ROUTER_POOLS, IDS, USDT_PLACEHOLDER } from "../router/pools.ts";
+import { ROUTER_POOLS, IDS, USDT_TYPE } from "../router/pools.ts";
 import { PAIRS, TOKENS } from "../config.ts";
 
 describe("ROUTER_POOLS", () => {
@@ -82,9 +82,10 @@ describe("IDS", () => {
   });
 });
 
-describe("USDT_PLACEHOLDER", () => {
-  test("is a non-empty string", () => {
-    expect(typeof USDT_PLACEHOLDER).toBe("string");
-    expect(USDT_PLACEHOLDER.length).toBeGreaterThan(0);
+describe("USDT_TYPE", () => {
+  test("is the live-verified USDT coin type", () => {
+    expect(USDT_TYPE).toBe(
+      "0x375f70cf2ae4c00bf37117d0c85a2c71545e6ee05c4a5c7d282cd66a4504b068::usdt::USDT",
+    );
   });
 });

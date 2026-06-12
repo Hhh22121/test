@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { clmmQuoteOut, sqrtPriceAtTick, type ClmmState } from "../router/math/clmm.ts";
+import { clmmQuoteOut, sqrtPriceAtTick, tickAtSqrtPrice, type ClmmState } from "../router/math/clmm.ts";
 
 const Q64 = 1n << 64n;
 
@@ -251,5 +251,42 @@ describe("clmmQuoteOut — zero liquidity", () => {
       tickWindowHi: 100,
     };
     expect(clmmQuoteOut(state, 0n, true)).toEqual({ amountOut: 0n, ok: true });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// tickAtSqrtPrice (inverse of sqrtPriceAtTick)
+// ---------------------------------------------------------------------------
+
+describe("tickAtSqrtPrice", () => {
+  const samples = [-443636, -71858, -60, -1, 0, 1, 60, 71868, 200000, 443635, 443636];
+
+  test("round trip: tickAtSqrtPrice(sqrtPriceAtTick(t)) === t", () => {
+    for (const t of samples) {
+      expect(tickAtSqrtPrice(sqrtPriceAtTick(t))).toBe(t);
+    }
+  });
+
+  test("just above a tick boundary still maps to that tick", () => {
+    for (const t of samples) {
+      if (t === 443636) continue; // +1 above max tick price is out of domain semantics
+      expect(tickAtSqrtPrice(sqrtPriceAtTick(t) + 1n)).toBe(t);
+    }
+  });
+
+  test("just below a tick boundary maps to the previous tick", () => {
+    for (const t of samples) {
+      if (t === -443636) continue;
+      expect(tickAtSqrtPrice(sqrtPriceAtTick(t) - 1n)).toBe(t - 1);
+    }
+  });
+
+  test("live cetus USDC/SUI sqrt price maps to live tick", () => {
+    // current_sqrt_price / current_tick_index captured from mainnet 2026-06-12
+    expect(tickAtSqrtPrice(670574432529371635091n)).toBe(71868);
+  });
+
+  test("throws below the minimum tick's sqrt price", () => {
+    expect(() => tickAtSqrtPrice(sqrtPriceAtTick(-443636) - 1n)).toThrow();
   });
 });
