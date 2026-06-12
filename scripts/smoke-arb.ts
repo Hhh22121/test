@@ -5,7 +5,8 @@
 // edge; only build-time errors or aborts before the repay (other than
 // book-move aborts in the trade leg) indicate composition bugs.
 import { DeepBook } from "../src/deepbook.ts";
-import { Aggregator } from "../src/aggregator.ts";
+import { LocalRouter } from "../src/router/localRouter.ts";
+import { ROUTER_POOLS } from "../src/router/pools.ts";
 import { Executor } from "../src/executor.ts";
 import { walkTiers, floorToLot } from "../src/book.ts";
 import { PAIRS, toRaw } from "../src/config.ts";
@@ -14,8 +15,11 @@ const ADDRESS = process.env.SMOKE_ADDRESS ?? "0x77777777777777777777777777777777
 const poolKey = process.env.SMOKE_POOL ?? "SUI_USDC";
 const pair = PAIRS.find((p) => p.poolKey === poolKey)!;
 const db = new DeepBook(ADDRESS);
-const agg = new Aggregator(db.client);
+const agg = new LocalRouter(db.client);
 const ex = new Executor(db, agg, null, ADDRESS);
+
+// prime router pool state (all pools) before quoting
+await Promise.all(ROUTER_POOLS.map((p) => agg.store.refreshPool(p)));
 
 const book = await db.fetchBook(pair);
 const [fill] = walkTiers(book.asks, "ask", [0], 1000, pair.lotSizeBase, pair.minSizeBase);

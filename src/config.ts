@@ -36,11 +36,15 @@ export const SETTINGS = {
   capQuote: { USDC: 10_000, SUI: 4_000 }, // safety cap per trade, human units of quote
   refreshMs: 2_500,                 // background loop per pair
   deepRequiredRefreshMs: 30_000,
-  quoteTtlFireMs: 3_000,
-  quoteTtlDetectMs: 5_000,
-  aggTimeoutMs: 1_500,
-  slippageBps: 30,                  // aggregator quote-comparison buffer (not used in PTB)
-  composeSlippageBps: 500,          // PTB settle tolerance: covers ~3% oracle drift during buildTx
+  // Quote-cache TTLs gate on quotedAt = oldest pool-state fetchedAt on the route.
+  // quoteTtlFireMs: quotes older than this are not used for execution.
+  // quoteTtlDetectMs: quotes older than this are not used for detection either.
+  quoteTtlFireMs: 10_000,
+  quoteTtlDetectMs: 30_000,
+  statePollMs: 10_000,    // how often to poll pool state from RPC
+  stateDetectMs: 30_000,  // hard gate: quotePath returns null if any pool state is older than this
+  tickWindow: 30,         // initialized-tick cache window: ticks each side of current
+  slippageBps: 30,                  // route last-hop min-out: buildLeg asserts out >= quote*(1-slippageBps)
   minNetProfit: 0,                  // human quote units, on top of gas (loose threshold)
   profitGuardRatio: 0.3,            // on-chain guard keeps >= 30% of expected profit
   gasBudgetSui: 0.05,
@@ -48,6 +52,9 @@ export const SETTINGS = {
   cooldownAfterReverts: 3,
   cooldownMs: 30_000,
   triggerDebounceMs: 500,
+  // watcher round sleep: 4 event streams/round — 400ms drove public-RPC 429s,
+  // 1.5s keeps worst-case event latency ~2s (vs 10s state poll) at ~1/4 the load
+  watcherPollMs: 1_500,
   statsIntervalMs: 60_000,
 };
 
