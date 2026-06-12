@@ -207,7 +207,7 @@ describe("quotePath — null on stale state", () => {
     expect(result).toBeNull();
   });
 
-  test("exactly at stateDetectMs boundary → null (strictly >)", () => {
+  test("exactly at stateDetectMs boundary → not null (strict >, not >=)", () => {
     const staleAt = NOW - SETTINGS.stateDetectMs; // exactly at boundary — now - fetchedAt === staleDetectMs → NOT stale (> not >=)
     // Since check is > (strictly greater), exactly at boundary is still ok
     const store = makeStore({ "pool-a": { state: AMM_STATE, fetchedAt: staleAt } });

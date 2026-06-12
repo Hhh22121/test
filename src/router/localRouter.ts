@@ -124,7 +124,9 @@ export class LocalRouter implements RouterLike {
 
     if (paths.length === 0) return null;
 
-    const route = bestRoute(paths, amountIn, this.store);
+    // Capture a single clock snapshot for consistent staleness checks across all hops.
+    const now = Date.now();
+    const route = bestRoute(paths, amountIn, this.store, now);
     if (!route) return null;
 
     const poolIds = route.perHop.map((h) => h.poolId);
@@ -136,7 +138,7 @@ export class LocalRouter implements RouterLike {
       provider: "local",
       amountIn,
       amountOut: route.amountOut,
-      meta: meta as unknown,
+      meta,
       quotedAt,
     };
   }
