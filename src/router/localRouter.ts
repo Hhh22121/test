@@ -6,12 +6,13 @@
  * - quoteBest runs bestRoute over the precomputed paths and returns a CachedQuote
  *   whose quotedAt is the OLDEST pool-state timestamp on the winning route.
  * - ensureFresh force-refreshes all pools on a route's hops.
- * - buildLeg: NOT this task — throws a placeholder.
+ * - buildLeg appends the route's swap legs (legs.ts) with a last-hop min-out.
  */
 
 import type { Transaction, TransactionObjectArgument } from "@mysten/sui/transactions";
 import type { CachedQuote, RouterLike } from "../types.ts";
-import { PAIRS, TOKENS } from "../config.ts";
+import { PAIRS, SETTINGS, TOKENS } from "../config.ts";
+import { buildRouteLegs } from "./legs.ts";
 import { ROUTER_POOLS } from "./pools.ts";
 import { PoolStateStore } from "./state.ts";
 import { enumeratePaths, type Hop } from "./graph.ts";
@@ -32,10 +33,11 @@ export interface RouteMeta {
 }
 
 // ---------------------------------------------------------------------------
-// pairKey convention — matches what config PAIRS/pairKey uses in the bot
+// directionKey — keys a (tokenIn → tokenOut) direction. NOT the bot's
+// "poolKey" concept (e.g. "SUI_USDC"); that lives in #dirToPoolKey values.
 // ---------------------------------------------------------------------------
 
-function pairKey(tokenIn: string, tokenOut: string): string {
+function directionKey(tokenIn: string, tokenOut: string): string {
   return `${tokenIn}->${tokenOut}`;
 }
 
@@ -72,22 +74,22 @@ export class LocalRouter implements RouterLike {
         pair.base.type === TOKENS.SEND.type ||
         pair.quote.type === TOKENS.SEND.type
       ) {
-        const k1 = pairKey(pair.base.type, pair.quote.type);
-        const k2 = pairKey(pair.quote.type, pair.base.type);
+        const k1 = directionKey(pair.base.type, pair.quote.type);
+        const k2 = directionKey(pair.quote.type, pair.base.type);
         if (!this.#paths.has(k1)) this.#paths.set(k1, []);
         if (!this.#paths.has(k2)) this.#paths.set(k2, []);
         continue;
       }
 
       // base→quote
-      const k1 = pairKey(pair.base.type, pair.quote.type);
+      const k1 = directionKey(pair.base.type, pair.quote.type);
       if (!this.#paths.has(k1)) {
         this.#paths.set(k1, enumeratePaths(ROUTER_POOLS, pair.base.type, pair.quote.type));
       }
       if (!this.#dirToPoolKey.has(k1)) this.#dirToPoolKey.set(k1, pair.poolKey);
 
       // quote→base
-      const k2 = pairKey(pair.quote.type, pair.base.type);
+      const k2 = directionKey(pair.quote.type, pair.base.type);
       if (!this.#paths.has(k2)) {
         this.#paths.set(k2, enumeratePaths(ROUTER_POOLS, pair.quote.type, pair.base.type));
       }
@@ -127,7 +129,7 @@ export class LocalRouter implements RouterLike {
     coinTypeOut: string,
     amountIn: bigint,
   ): Promise<CachedQuote | null> {
-    const key = pairKey(coinTypeIn, coinTypeOut);
+    const key = directionKey(coinTypeIn, coinTypeOut);
 
     // Look up precomputed; compute lazily if not pre-warmed
     let paths = this.#paths.get(key);
@@ -180,15 +182,30 @@ export class LocalRouter implements RouterLike {
   }
 
   // ---------------------------------------------------------------------------
-  // buildLeg — NOT this task
+  // buildLeg — RouterLike implementation
   // ---------------------------------------------------------------------------
 
+  /**
+   * Appends the cached route's swap legs to the PTB and returns the output coin.
+   *
+   * minOutLast = quoted amountOut shaved by SETTINGS.slippageBps, asserted via
+   * split/merge after the last hop.
+   *
+   * Mid-route abort semantics (deliberate — do NOT "fix"): Cetus hops pass the
+   * quote-time `amountIn` per hop; if pool state moved adversely since the
+   * quote, a later hop's input coin holds less than that amount and the hop
+   * aborts → the whole tx reverts, gas-bounded. Same failure class as the
+   * executor's on-chain profit guard.
+   */
   async buildLeg(
-    _tx: Transaction,
-    _signer: string,
-    _cached: CachedQuote,
-    _coinIn: TransactionObjectArgument,
+    tx: Transaction,
+    signer: string,
+    cached: CachedQuote,
+    coinIn: TransactionObjectArgument,
   ): Promise<TransactionObjectArgument> {
-    throw new Error("buildLeg: implemented in Task 8");
+    const meta = cached.meta as RouteMeta;
+    const minOutLast =
+      (cached.amountOut * BigInt(10_000 - SETTINGS.slippageBps)) / 10_000n;
+    return buildRouteLegs(tx, meta, coinIn, minOutLast, signer);
   }
 }

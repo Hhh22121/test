@@ -45,7 +45,7 @@ export const SETTINGS = {
   stateFireMs: 10_000,    // fire stale-state event after this much staleness
   stateDetectMs: 30_000,  // declare pool state critically stale after this much staleness
   tickWindow: 30,         // initialized-tick cache window: ticks each side of current
-  slippageBps: 30,                  // aggregator quote-comparison buffer (not used in PTB)
+  slippageBps: 30,                  // route last-hop min-out: buildLeg asserts out >= quote*(1-slippageBps)
   composeSlippageBps: 500,          // PTB settle tolerance: covers ~3% oracle drift during buildTx
   minNetProfit: 0,                  // human quote units, on top of gas (loose threshold)
   profitGuardRatio: 0.3,            // on-chain guard keeps >= 30% of expected profit

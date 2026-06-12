@@ -253,7 +253,7 @@ describe("quotePath — null on dirty pool", () => {
 });
 
 describe("quotePath — null on CLMM failure", () => {
-  test("clmm insufficientTickData → null", () => {
+  test("clmm zeroLiquidity → null", () => {
     // Pool with no ticks and zero liquidity causes zeroLiquidity
     const badClmm: ClmmPoolState = {
       kind: "clmm",

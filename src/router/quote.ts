@@ -12,7 +12,7 @@ import { SETTINGS } from "../config.ts";
 import { ammQuoteOut } from "./math/amm.ts";
 import { clmmQuoteOut } from "./math/clmm.ts";
 import type { Hop } from "./graph.ts";
-import type { AmmPoolState, ClmmPoolState, PoolState } from "./state.ts";
+import type { ClmmPoolState, PoolState } from "./state.ts";
 
 // ---------------------------------------------------------------------------
 // Store-like interface (minimal surface so tests can stub it)
