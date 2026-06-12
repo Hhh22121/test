@@ -55,11 +55,10 @@ Key tuning parameters in `src/config.ts` (defaults tuned for Sui mainnet):
 | `depthTiersBps` | number[] | `[0, 10, 30]` | Orderbook depth tiers (bps from mid); tier 0 = best level only |
 | `capQuote` | object | `{USDC: 10000, SUI: 4000}` | Max quote per trade (human units); blocks runaway losses |
 | `refreshMs` | number | `2500` | Pair loop cadence (ms) |
-| `quoteTtlFireMs` | number | `10000` | Quote cache TTL for execution: reflects local-router staleness (stateFireMs) |
-| `quoteTtlDetectMs` | number | `30000` | Quote cache TTL for opportunity detection: reflects stateDetectMs |
+| `quoteTtlFireMs` | number | `10000` | Quote cache TTL for execution: quotes with `quotedAt` older than this are not used to fire trades |
+| `quoteTtlDetectMs` | number | `30000` | Quote cache TTL for opportunity detection: quotes older than this are not used for detection either |
 | `statePollMs` | number | `10000` | Pool-state RPC poll interval (ms); round-robins across all 12 router pools |
-| `stateFireMs` | number | `10000` | Stale-state fire threshold: trigger after this much staleness |
-| `stateDetectMs` | number | `30000` | Stale-state detect threshold: declare pool state critically stale |
+| `stateDetectMs` | number | `30000` | Hard gate: `quotePath` returns no quote if any pool state on the route is older than this |
 | `tickWindow` | number | `30` | Initialized-tick cache window: ticks each side of tickCurrent loaded per CLMM pool |
 | `watcherPollMs` | number | `1500` | Watcher round sleep (ms): 4 event streams × this ≈ worst-case event latency; 1.5 s on public RPC, lower on private |
 | `slippageBps` | number | `30` | Route last-hop min-out: `buildLeg` asserts out ≥ quoted × (1 − slippageBps/10000) |
@@ -130,10 +129,10 @@ The local router (`src/router/`) replaces the external HTTP aggregator entirely.
   - FlowX v2: reserve deltas from `amount_x_in/out` / `amount_y_in/out`.
   - FlowX v3: full post-swap state from the event (sqrtPrice, liquidity, tick).
 - **~10 s poll fallback:** a round-robin `setInterval` refreshes one pool per tick (interval = `statePollMs / numPools`), so each of the 12 pools is refreshed from RPC roughly every `statePollMs` (10 s) regardless of event activity.
-- **Staleness bands:** `stateFireMs = 10 s` / `stateDetectMs = 30 s`; quote TTLs match these.
+- **Staleness bands:** `quotedAt` = oldest pool-state `fetchedAt` on the route. `quoteTtlFireMs = 10 s` gates execution; `quoteTtlDetectMs = 30 s` gates detection. `stateDetectMs = 30 s` hard-gates quoting: `quotePath` returns null if any pool on the route is older.
 
 **Tick window:** CLMM pools cache `SETTINGS.tickWindow = 30` initialized ticks each side of `tickCurrent`. A quote that walks outside this window returns `insufficientTickData` (null quote for that path). If a swap event moves `tickCurrent` outside the cached window the pool is marked dirty; the next `refreshPool` re-discovers the tick directory.
 
-**SEND caveat:** SEND has no viable DEX pool in the router universe. `SEND_USDC` paths are empty at construction; the startup routability log prints `SEND: NOT routable` — this is expected. The DeepBook SEND_USDC pair still appears in `PAIRS` and participates in the book loop, but `quoteBest` always returns null for SEND directions.
+**SEND caveat:** SEND has no viable DEX pool in the router universe. `SEND_USDC` paths are empty at construction; the startup routability log prints `[router] SEND: NOT routable` — this is expected. The DeepBook SEND_USDC pair still appears in `PAIRS` and participates in the book loop, but `quoteBest` always returns null for SEND directions.
 
 Design history and architectural rationale in `docs/superpowers/specs/` and `docs/superpowers/plans/`.

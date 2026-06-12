@@ -36,13 +36,13 @@ export const SETTINGS = {
   capQuote: { USDC: 10_000, SUI: 4_000 }, // safety cap per trade, human units of quote
   refreshMs: 2_500,                 // background loop per pair
   deepRequiredRefreshMs: 30_000,
-  // TTLs reflect local-router state-staleness: fire after 10 s of stale pool state,
-  // declare detected-stale after 30 s (matches stateDetectMs below).
+  // Quote-cache TTLs gate on quotedAt = oldest pool-state fetchedAt on the route.
+  // quoteTtlFireMs: quotes older than this are not used for execution.
+  // quoteTtlDetectMs: quotes older than this are not used for detection either.
   quoteTtlFireMs: 10_000,
   quoteTtlDetectMs: 30_000,
   statePollMs: 10_000,    // how often to poll pool state from RPC
-  stateFireMs: 10_000,    // fire stale-state event after this much staleness
-  stateDetectMs: 30_000,  // declare pool state critically stale after this much staleness
+  stateDetectMs: 30_000,  // hard gate: quotePath returns null if any pool state is older than this
   tickWindow: 30,         // initialized-tick cache window: ticks each side of current
   slippageBps: 30,                  // route last-hop min-out: buildLeg asserts out >= quote*(1-slippageBps)
   minNetProfit: 0,                  // human quote units, on top of gas (loose threshold)
