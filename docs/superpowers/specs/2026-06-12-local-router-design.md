@@ -26,7 +26,9 @@ buildLeg(tx: Transaction, signer: string, cached: CachedQuote, coinIn: Transacti
 ```
 
 - `CachedQuote.provider = "local"`, `CachedQuote.meta` = route object (danh sách hop: poolId, dexType, direction, expectedIn/Out từng hop).
-- detector, executor, quoteCache, guards **không đổi**. `index.ts` đổi object inject sang LocalRouter; `src/aggregator.ts` bị xóa và `@7kprotocol/sdk-ts` (+ các devDep type của nó) gỡ khỏi package.json.
+- **`quotedAt` của quote local = timestamp pool state CŨ NHẤT trên path được chọn** (không phải `Date.now()` — nếu không mọi quote sẽ luôn ở band "fire" dù state cũ). Hai band staleness §4 chảy qua cơ chế TTL sẵn có của quoteCache bằng cách retune `quoteTtlFireMs`/`quoteTtlDetectMs` (10s/30s); fallback "re-quote" trong checkAndFire giờ là force-refresh pool trên path + quote lại trong router (1-2 RPC call).
+- detector, executor, quoteCache, guards **không đổi về logic**; riêng kiểu `Aggregator` được tách thành interface chung (vd `RouterLike` trong types.ts) vì executor/scripts đang `import type { Aggregator }` từ file sẽ bị xóa. `scripts/smoke-quote.ts` port sang LocalRouter (hoặc xóa, thay bằng smoke so lệch §8a).
+- Gỡ khỏi package.json cả 4 dependency chỉ phục vụ aggregator.ts: `@7kprotocol/sdk-ts`, `@flowx-finance/sdk`, `@cetusprotocol/aggregator-sdk`, `@bluefin-exchange/bluefin7k-aggregator-sdk`.
 - Ràng buộc kế thừa: coinIn của `buildLeg` phải đúng `cached.amountIn`; coin out phải được caller tiêu thụ; route KHÔNG được đi qua DeepBook (universe không chứa pool DeepBook — thỏa mãn by construction).
 
 ## 2. Pool universe & graph
@@ -52,7 +54,7 @@ Quote local đối chiếu với **devInspect swap thật trên chain** (nguồn
 ## 4. State sync (poll + event)
 
 - **Poll nền**: mỗi pool refresh object state mỗi ~10s; pool CLMM kèm tick pages quanh giá hiện tại (~1-2 trang dynamic field mỗi chiều). Ước tính ~3-4 RPC call/s cho 30 pool — so với ~19 HTTP req/s hiện tại của aggregator.
-- **Event**: watcher hiện có thêm event type swap của Cetus và FlowX (exact type string xác minh ở bước plan bằng queryEvents thật, như đã làm với DeepBook `OrderFilled`). Khi pool trong universe có swap:
+- **Event**: watcher thêm event type swap của Cetus, FlowX v2 và FlowX v3 (3+ type — exact string xác minh ở bước plan bằng queryEvents thật, như đã làm với DeepBook `OrderFilled`). **EventRouter phải tổng quát hóa**: một pool event giờ (a) cập nhật PoolStateStore và (b) fan-out trigger cho NHIỀU cặp (pool SUI/USDC nằm trên path của hầu hết các cặp vì SUI/USDC là token trung gian) — không còn map 1 pool → 1 pairKey như hiện tại. Khi pool trong universe có swap:
   - Cập nhật ngay `sqrtPrice`/`liquidity`/`tickCurrent` (hoặc reserves với v2) từ payload event nếu event chứa đủ; nếu giá nhảy ra ngoài vùng tick đã cache → đánh dấu re-fetch.
   - Đồng thời làm **trigger detection** cho các cặp liên quan (mở rộng đúng ý spec gốc: bắt dịch chuyển từ phía AMM, không chỉ DeepBook fill).
 - **Staleness 2 mức** (tương tự TTL quote hiện có): state ≤ 10s dùng để **bắn**; 10-30s chỉ để **detect** (trước khi bắn, force-refresh pool trên path rồi re-quote — thay thế "live re-quote fallback" cũ vốn gọi HTTP, giờ là 1-2 RPC call); > 30s loại khỏi quote.
