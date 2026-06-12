@@ -50,6 +50,12 @@ export class LocalRouter implements RouterLike {
   /** Precomputed paths keyed by `${tokenIn}->${tokenOut}`. */
   readonly #paths = new Map<string, Hop[][]>();
 
+  /**
+   * Maps direction key (`${tokenIn}->${tokenOut}`) → bot poolKey (e.g. "SUI_USDC").
+   * Only populated for PAIRS-configured directions (not lazily-computed extras in quoteBest).
+   */
+  readonly #dirToPoolKey = new Map<string, string>();
+
   constructor(client: StateRpc) {
     this.store = new PoolStateStore(client, ROUTER_POOLS);
     this.#precomputePaths();
@@ -78,12 +84,14 @@ export class LocalRouter implements RouterLike {
       if (!this.#paths.has(k1)) {
         this.#paths.set(k1, enumeratePaths(ROUTER_POOLS, pair.base.type, pair.quote.type));
       }
+      if (!this.#dirToPoolKey.has(k1)) this.#dirToPoolKey.set(k1, pair.poolKey);
 
       // quote→base
       const k2 = pairKey(pair.quote.type, pair.base.type);
       if (!this.#paths.has(k2)) {
         this.#paths.set(k2, enumeratePaths(ROUTER_POOLS, pair.quote.type, pair.base.type));
       }
+      if (!this.#dirToPoolKey.has(k2)) this.#dirToPoolKey.set(k2, pair.poolKey);
     }
   }
 
@@ -92,16 +100,22 @@ export class LocalRouter implements RouterLike {
   // ---------------------------------------------------------------------------
 
   /**
-   * Returns pair keys (tokenIn->tokenOut) whose precomputed paths traverse poolId.
+   * Returns deduped bot poolKeys (e.g. "SUI_USDC") whose precomputed paths
+   * traverse poolId.  Only PAIRS-configured directions are considered; lazily-
+   * computed extras added inside quoteBest are excluded.
    */
   pairsUsingPool(poolId: string): string[] {
-    const result: string[] = [];
-    for (const [key, paths] of this.#paths) {
-      if (paths.some((hops) => hops.some((h) => h.pool.poolId === poolId))) {
-        result.push(key);
+    const seen = new Set<string>();
+    for (const [dirKey, botPoolKey] of this.#dirToPoolKey) {
+      const dirPaths = this.#paths.get(dirKey);
+      if (
+        dirPaths &&
+        dirPaths.some((hops) => hops.some((h) => h.pool.poolId === poolId))
+      ) {
+        seen.add(botPoolKey);
       }
     }
-    return result;
+    return [...seen];
   }
 
   // ---------------------------------------------------------------------------

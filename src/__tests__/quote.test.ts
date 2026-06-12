@@ -6,6 +6,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { quotePath, bestRoute, type StoreView } from "../router/quote.ts";
+import { LocalRouter } from "../router/localRouter.ts";
 import { ammQuoteOut } from "../router/math/amm.ts";
 import { clmmQuoteOut, sqrtPriceAtTick } from "../router/math/clmm.ts";
 import type { Hop } from "../router/graph.ts";
@@ -385,5 +386,57 @@ describe("bestRoute", () => {
     const store = makeStore({});
     const result = bestRoute([], 100_000n, store, NOW);
     expect(result).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// LocalRouter.pairsUsingPool — returns bot poolKeys, not direction strings
+// ---------------------------------------------------------------------------
+
+describe("LocalRouter.pairsUsingPool", () => {
+  // Minimal StateRpc stub — LocalRouter constructor only stores it; no RPC
+  // calls are made at construction time.
+  const stubClient = {
+    getObject: async () => ({}),
+    multiGetObjects: async () => [],
+    getDynamicFields: async () => ({ data: [], nextCursor: null, hasNextPage: false }),
+  };
+
+  const router = new LocalRouter(stubClient);
+
+  test("Cetus USDC/SUI pool → includes SUI_USDC poolKey", () => {
+    // 0xb8d7d9... is the Cetus USDC/SUI 2500bps pool in ROUTER_POOLS
+    const result = router.pairsUsingPool(
+      "0xb8d7d9e66a60c239e7a60110efcf8de6c705580ed924d0dde141f4a0e2c90105",
+    );
+    expect(result).toContain("SUI_USDC");
+    // Must be poolKey format — no arrow notation
+    for (const key of result) {
+      expect(key).not.toContain("->");
+    }
+  });
+
+  test("FlowX v2 SUI/USDC pool → includes SUI_USDC poolKey", () => {
+    // 0x8eba28... is the FlowX v2 SUI/USDC pool in ROUTER_POOLS
+    const result = router.pairsUsingPool(
+      "0x8eba28d4fef9750f52baaaed896d096b0765973ca6c8f193870236b5451a413c",
+    );
+    expect(result).toContain("SUI_USDC");
+    for (const key of result) {
+      expect(key).not.toContain("->");
+    }
+  });
+
+  test("unknown pool ID → empty array", () => {
+    const result = router.pairsUsingPool("0x0000000000000000000000000000000000000000000000000000000000000000");
+    expect(result).toEqual([]);
+  });
+
+  test("results are deduped (no duplicate poolKeys)", () => {
+    const result = router.pairsUsingPool(
+      "0xb8d7d9e66a60c239e7a60110efcf8de6c705580ed924d0dde141f4a0e2c90105",
+    );
+    const unique = [...new Set(result)];
+    expect(result.length).toBe(unique.length);
   });
 });
