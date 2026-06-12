@@ -1,0 +1,178 @@
+/**
+ * localRouter.ts — LocalRouter implements RouterLike using the local quote engine.
+ *
+ * - Owns a PoolStateStore constructed from a SuiClient passed to the constructor.
+ * - Precomputes all paths for each pair direction at construction time.
+ * - quoteBest runs bestRoute over the precomputed paths and returns a CachedQuote
+ *   whose quotedAt is the OLDEST pool-state timestamp on the winning route.
+ * - ensureFresh force-refreshes all pools on a route's hops.
+ * - buildLeg: NOT this task — throws a placeholder.
+ */
+
+import type { Transaction, TransactionObjectArgument } from "@mysten/sui/transactions";
+import type { CachedQuote, RouterLike } from "../types.ts";
+import { PAIRS, TOKENS } from "../config.ts";
+import { ROUTER_POOLS } from "./pools.ts";
+import { PoolStateStore } from "./state.ts";
+import { enumeratePaths, type Hop } from "./graph.ts";
+import { bestRoute } from "./quote.ts";
+import type { StateRpc } from "./state.ts";
+
+// ---------------------------------------------------------------------------
+// RouteMeta — shape consumed by Task 8's buildRouteLegs
+// ---------------------------------------------------------------------------
+
+export interface RouteMeta {
+  hops: {
+    poolId: string;
+    aToB: boolean;
+    amountIn: bigint;
+    amountOut: bigint;
+  }[];
+}
+
+// ---------------------------------------------------------------------------
+// pairKey convention — matches what config PAIRS/pairKey uses in the bot
+// ---------------------------------------------------------------------------
+
+function pairKey(tokenIn: string, tokenOut: string): string {
+  return `${tokenIn}->${tokenOut}`;
+}
+
+// ---------------------------------------------------------------------------
+// LocalRouter
+// ---------------------------------------------------------------------------
+
+export class LocalRouter implements RouterLike {
+  /** PoolStateStore (public for the poll loop and watcher hook in Task 10). */
+  readonly store: PoolStateStore;
+
+  /** Precomputed paths keyed by `${tokenIn}->${tokenOut}`. */
+  readonly #paths = new Map<string, Hop[][]>();
+
+  constructor(client: StateRpc) {
+    this.store = new PoolStateStore(client, ROUTER_POOLS);
+    this.#precomputePaths();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Precompute paths for all configured pair directions
+  // ---------------------------------------------------------------------------
+
+  #precomputePaths(): void {
+    for (const pair of PAIRS) {
+      // Skip SEND — no router-pool paths exist for it
+      if (
+        pair.base.type === TOKENS.SEND.type ||
+        pair.quote.type === TOKENS.SEND.type
+      ) {
+        const k1 = pairKey(pair.base.type, pair.quote.type);
+        const k2 = pairKey(pair.quote.type, pair.base.type);
+        if (!this.#paths.has(k1)) this.#paths.set(k1, []);
+        if (!this.#paths.has(k2)) this.#paths.set(k2, []);
+        continue;
+      }
+
+      // base→quote
+      const k1 = pairKey(pair.base.type, pair.quote.type);
+      if (!this.#paths.has(k1)) {
+        this.#paths.set(k1, enumeratePaths(ROUTER_POOLS, pair.base.type, pair.quote.type));
+      }
+
+      // quote→base
+      const k2 = pairKey(pair.quote.type, pair.base.type);
+      if (!this.#paths.has(k2)) {
+        this.#paths.set(k2, enumeratePaths(ROUTER_POOLS, pair.quote.type, pair.base.type));
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // pairsUsingPool — Task 10 fan-out helper
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Returns pair keys (tokenIn->tokenOut) whose precomputed paths traverse poolId.
+   */
+  pairsUsingPool(poolId: string): string[] {
+    const result: string[] = [];
+    for (const [key, paths] of this.#paths) {
+      if (paths.some((hops) => hops.some((h) => h.pool.poolId === poolId))) {
+        result.push(key);
+      }
+    }
+    return result;
+  }
+
+  // ---------------------------------------------------------------------------
+  // quoteBest — RouterLike implementation
+  // ---------------------------------------------------------------------------
+
+  async quoteBest(
+    coinTypeIn: string,
+    coinTypeOut: string,
+    amountIn: bigint,
+  ): Promise<CachedQuote | null> {
+    const key = pairKey(coinTypeIn, coinTypeOut);
+
+    // Look up precomputed; compute lazily if not pre-warmed
+    let paths = this.#paths.get(key);
+    if (paths === undefined) {
+      paths = enumeratePaths(ROUTER_POOLS, coinTypeIn, coinTypeOut);
+      this.#paths.set(key, paths);
+    }
+
+    if (paths.length === 0) return null;
+
+    const route = bestRoute(paths, amountIn, this.store);
+    if (!route) return null;
+
+    const poolIds = route.perHop.map((h) => h.poolId);
+    const quotedAt = this.store.oldestOnPath(poolIds);
+
+    const meta: RouteMeta = { hops: route.perHop };
+
+    return {
+      provider: "local",
+      amountIn,
+      amountOut: route.amountOut,
+      meta: meta as unknown,
+      quotedAt,
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // ensureFresh — force-refresh all pools on the route
+  // ---------------------------------------------------------------------------
+
+  async ensureFresh(meta: unknown): Promise<void> {
+    // Defensive: ignore if shape is wrong
+    if (
+      typeof meta !== "object" ||
+      meta === null ||
+      !Array.isArray((meta as any).hops)
+    ) {
+      return;
+    }
+    const routeMeta = meta as RouteMeta;
+    const uniquePoolIds = [...new Set(routeMeta.hops.map((h) => h.poolId))];
+    const pools = uniquePoolIds
+      .map((id) => ROUTER_POOLS.find((p) => p.poolId === id))
+      .filter((p): p is NonNullable<typeof p> => p !== undefined);
+
+    await Promise.all(pools.map((p) => this.store.refreshPool(p)));
+  }
+
+  // ---------------------------------------------------------------------------
+  // buildLeg — NOT this task
+  // ---------------------------------------------------------------------------
+
+  async buildLeg(
+    _tx: Transaction,
+    _signer: string,
+    _cached: CachedQuote,
+    _coinIn: TransactionObjectArgument,
+  ): Promise<TransactionObjectArgument> {
+    throw new Error("buildLeg: implemented in Task 8");
+  }
+}
