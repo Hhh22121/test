@@ -26,6 +26,7 @@ import {
   decodeFlowxV3Pool,
   decodeFlowxV3Tick,
   decodeI32,
+  normalizeCoinType,
 } from "./decode.ts";
 
 // ---------------------------------------------------------------------------
@@ -300,10 +301,23 @@ export class PoolStateStore {
     const id = parsedJson.pool ?? parsedJson.pool_id ?? parsedJson.pair_id ?? parsedJson.pair;
     if (typeof id === "string" && id.length > 0) return id;
     if (dex === "flowx_v2") {
-      // v2 Swapped events identify the pair by coin types, not object id; with a
-      // single v2 pool in the universe the mapping is unambiguous.
-      const v2 = [...this.#pools.values()].filter((p) => p.dex === "flowx_v2");
-      if (v2.length === 1) return v2[0]!.poolId;
+      // v2 pair::Swapped events carry NO pool object id; identify the pair by
+      // matching the event's coin_x / coin_y type strings against each pool's
+      // coinA / coinB. The types arrive WITHOUT a leading 0x — normalizeCoinType
+      // handles both forms so the comparison is canonical.
+      const eventX = typeof parsedJson.coin_x === "string" ? normalizeCoinType(parsedJson.coin_x) : null;
+      const eventY = typeof parsedJson.coin_y === "string" ? normalizeCoinType(parsedJson.coin_y) : null;
+      for (const p of this.#pools.values()) {
+        if (p.dex !== "flowx_v2") continue;
+        if (
+          eventX !== null &&
+          eventY !== null &&
+          normalizeCoinType(p.coinA) === eventX &&
+          normalizeCoinType(p.coinB) === eventY
+        ) {
+          return p.poolId;
+        }
+      }
     }
     return undefined;
   }

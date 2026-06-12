@@ -226,6 +226,8 @@ describe("applySwapEvent flowx_v2", () => {
     );
     const ok = store.applySwapEvent(
       {
+        coin_x: "a::a::A", // no 0x prefix — as FlowX v2 events arrive
+        coin_y: "b::b::B",
         amount_x_in: "1000",
         amount_x_out: "0",
         amount_y_in: "0",
@@ -248,6 +250,8 @@ describe("applySwapEvent flowx_v2", () => {
     );
     store.applySwapEvent(
       {
+        coin_x: "a::a::A",
+        coin_y: "b::b::B",
         amount_x_in: "0",
         amount_x_out: "498",
         amount_y_in: "1000",
@@ -258,6 +262,28 @@ describe("applySwapEvent flowx_v2", () => {
     const st = store.getState(V2_POOL.poolId)!.state as AmmPoolState;
     expect(st.reserveX).toBe(999_502n);
     expect(st.reserveY).toBe(2_001_000n);
+  });
+
+  test("event with foreign coin types is ignored — reserves unchanged, returns false", () => {
+    const store = makeStore([V2_POOL]);
+    const initialState = { kind: "amm" as const, reserveX: 1_000_000n, reserveY: 2_000_000n, feeRate: 30n };
+    store.seed(V2_POOL.poolId, initialState, 1);
+    // coin_x / coin_y refer to a completely different pair
+    const ok = store.applySwapEvent(
+      {
+        coin_x: "foreign::token::FOO",
+        coin_y: "foreign::token::BAR",
+        amount_x_in: "999",
+        amount_x_out: "0",
+        amount_y_in: "0",
+        amount_y_out: "888",
+      },
+      "flowx_v2",
+    );
+    expect(ok).toBe(false);
+    const st = store.getState(V2_POOL.poolId)!.state as AmmPoolState;
+    expect(st.reserveX).toBe(1_000_000n); // unchanged
+    expect(st.reserveY).toBe(2_000_000n); // unchanged
   });
 });
 
@@ -270,5 +296,13 @@ describe("invalidateTicks", () => {
     const store = makeStore([CETUS_POOL]);
     expect(() => store.invalidateTicks(CETUS_POOL.poolId)).not.toThrow();
     expect(() => store.invalidateTicks("0xnope")).not.toThrow();
+  });
+
+  test("marks pool dirty after invalidateTicks", () => {
+    const store = makeStore([CETUS_POOL]);
+    store.seed(CETUS_POOL.poolId, clmmState(), 1);
+    expect(store.isDirty(CETUS_POOL.poolId)).toBe(false);
+    store.invalidateTicks(CETUS_POOL.poolId);
+    expect(store.isDirty(CETUS_POOL.poolId)).toBe(true);
   });
 });

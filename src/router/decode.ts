@@ -24,6 +24,9 @@
 
 export function decodeI32(bits: number | string): number {
   const n = Number(bits);
+  if (!Number.isFinite(n)) {
+    throw new Error(`decodeI32: malformed input — expected a u32 integer, got ${JSON.stringify(bits)}`);
+  }
   return n >= 2 ** 31 ? n - 2 ** 32 : n;
 }
 

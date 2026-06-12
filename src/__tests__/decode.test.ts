@@ -161,6 +161,12 @@ describe("decodeI32", () => {
     expect(decodeI32("4294895438" as any)).toBe(-71858);
     expect(decodeI32("71868" as any)).toBe(71868);
   });
+
+  test("throws a descriptive error on malformed (non-finite) input", () => {
+    expect(() => decodeI32(NaN as any)).toThrow(/malformed input/);
+    expect(() => decodeI32("abc" as any)).toThrow(/malformed input/);
+    expect(() => decodeI32(undefined as any)).toThrow(/malformed input/);
+  });
 });
 
 describe("decodeI128", () => {

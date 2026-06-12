@@ -85,6 +85,10 @@ export function sqrtPriceAtTick(tick: number): bigint {
  * tickAtSqrtPrice returns the greatest tick t with sqrtPriceAtTick(t) <= sqrtP
  * (binary search over the full tick range — ~20 iterations).
  * Used to recompute tickCurrent after applying a swap event's after_sqrt_price.
+ *
+ * Throws if sqrtPriceX64 is below the min-tick price (invalid on-chain state).
+ * If sqrtPriceX64 exceeds the max-tick price the result is silently clamped to
+ * MAX_TICK — the binary search naturally saturates at the upper boundary.
  */
 export function tickAtSqrtPrice(sqrtPriceX64: bigint): number {
   if (sqrtPriceX64 < sqrtPriceAtTick(-MAX_TICK)) {
