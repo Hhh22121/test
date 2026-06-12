@@ -101,7 +101,7 @@ export class Watcher {
     private router: EventRouter,
     private eventTypes: WatchedEventType[],
     private handlers: WatcherHandlers,
-    private pollMs = 400,
+    private pollMs = 1_500, // SETTINGS.watcherPollMs; avoids 429s on public RPC
   ) {}
 
   start(): void {
