@@ -52,6 +52,9 @@ export const SETTINGS = {
   cooldownAfterReverts: 3,
   cooldownMs: 30_000,
   triggerDebounceMs: 500,
+  // watcher round sleep: 4 event streams/round — 400ms drove public-RPC 429s,
+  // 1.5s keeps worst-case event latency ~2s (vs 10s state poll) at ~1/4 the load
+  watcherPollMs: 1_500,
   statsIntervalMs: 60_000,
 };
 
