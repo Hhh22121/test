@@ -49,13 +49,10 @@ describe("ammQuoteOut", () => {
     // Manual calculation:
     // inAfterFee = 1000000000 * (10000 - 30) / 10000 = 1000000000 * 9970 / 10000 = 997000000
     // out = 12123430716 * 997000000 / (16030333263099 + 997000000)
-    //     = 12094917183652 / 16031330263099 = 753964 (floor division)
+    //     = 12087060423852000000 / 16031330263099 = 753964 (floor division)
     const expected = 753964n;
 
     const result = ammQuoteOut(amountIn, reserveIn, reserveOut, feeRate, feeDenom);
     expect(result).toBe(expected);
-    // Also assert in range as sanity check
-    expect(result).toBeGreaterThanOrEqual(754_000n - 1000n);
-    expect(result).toBeLessThanOrEqual(757_000n);
   });
 });
