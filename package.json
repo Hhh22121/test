@@ -5,20 +5,15 @@
   "scripts": {
     "start": "bun run src/index.ts",
     "test": "bun test",
-    "smoke:quote": "bun run scripts/smoke-quote.ts",
     "smoke:arb": "bun run scripts/smoke-arb.ts"
   },
   "dependencies": {
-    "@7kprotocol/sdk-ts": "5.0.0-beta.2",
     "@mysten/deepbook-v3": "1.4.1",
     "@mysten/sui": "^2.17.0",
     "@pythnetwork/pyth-sui-js": "^2.2.0"
   },
   "devDependencies": {
     "@types/bun": "latest",
-    "typescript": "^5.5.0",
-    "@flowx-finance/sdk": "2.1.0",
-    "@cetusprotocol/aggregator-sdk": "1.5.9",
-    "@bluefin-exchange/bluefin7k-aggregator-sdk": "7.3.0"
+    "typescript": "^5.5.0"
   }
 }

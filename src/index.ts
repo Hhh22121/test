@@ -1,12 +1,14 @@
 import { DeepBook } from "./deepbook.ts";
-import { Aggregator } from "./aggregator.ts";
+import { LocalRouter } from "./router/localRouter.ts";
+import { ROUTER_POOLS } from "./router/pools.ts";
+import { enumeratePaths } from "./router/graph.ts";
 import { Executor } from "./executor.ts";
 import { QuoteCache } from "./quoteCache.ts";
 import { PairGuard } from "./guards.ts";
 import { findOpportunity } from "./detector.ts";
 import { EventRouter, Watcher } from "./watcher.ts";
 import { walkTiers, floorToLot } from "./book.ts";
-import { PAIRS, SETTINGS, getKeypair, toRaw } from "./config.ts";
+import { PAIRS, SETTINGS, TOKENS, getKeypair, toRaw } from "./config.ts";
 import type { Book, PairConfig } from "./types.ts";
 
 const keypair = SETTINGS.dryRun ? null : getKeypair();
@@ -15,8 +17,8 @@ const address = keypair?.toSuiAddress()
   ?? "0x7777777777777777777777777777777777777777777777777777777777777777"; // dry-run devInspect sender
 
 const db = new DeepBook(address);
-const agg = new Aggregator(db.client);
-const executor = new Executor(db, agg, keypair, address);
+const router = new LocalRouter(db.client);
+const executor = new Executor(db, router, keypair, address);
 const cache = new QuoteCache({ fireTtlMs: SETTINGS.quoteTtlFireMs, detectTtlMs: SETTINGS.quoteTtlDetectMs });
 const guard = new PairGuard({ maxReverts: SETTINGS.cooldownAfterReverts, cooldownMs: SETTINGS.cooldownMs });
 
@@ -54,9 +56,9 @@ async function refreshPair(pair: PairConfig): Promise<void> {
     ? floorToLot(askFill.amountBase * (1 - fee), pair.lotSizeBase) - 2 * pair.lotSizeBase
     : 0;
   await Promise.all([
-    askFill && askEff >= pair.minSizeBase && agg.quoteBest(pair.base.type, pair.quote.type, toRaw(askEff, pair.base.decimals))
+    askFill && askEff >= pair.minSizeBase && router.quoteBest(pair.base.type, pair.quote.type, toRaw(askEff, pair.base.decimals))
       .then((q) => q && cache.put(`${pair.poolKey}:buyOnDeepBook`, [q])).catch(() => {}),
-    bidFill && agg.quoteBest(pair.quote.type, pair.base.type, toRaw(bidFill.amountQuote, pair.quote.decimals))
+    bidFill && router.quoteBest(pair.quote.type, pair.base.type, toRaw(bidFill.amountQuote, pair.quote.decimals))
       .then((q) => q && cache.put(`${pair.poolKey}:sellOnDeepBook`, [q])).catch(() => {}),
   ]);
 }
@@ -93,7 +95,8 @@ async function checkAndFire(pair: PairConfig): Promise<void> {
       const [inType, outType] = op.direction === "buyOnDeepBook"
         ? [pair.base.type, pair.quote.type]
         : [pair.quote.type, pair.base.type];
-      const fresh = await agg.quoteBest(inType, outType, op.desiredAggIn);
+      await router.ensureFresh(op.aggQuote.meta);
+      const fresh = await router.quoteBest(inType, outType, op.desiredAggIn);
       if (!fresh) return;
       cache.put(`${pair.poolKey}:${op.direction}`, [fresh]);
       const re = findOpportunity(pair, book, cache, detectorCtx(pair, deepPerBase, takerFeeRate));
@@ -118,6 +121,29 @@ async function checkAndFire(pair: PairConfig): Promise<void> {
     guard.release(pair.poolKey);
   }
 }
+
+// startup: refresh all router pools once so quoteBest has state before the
+// pair loops start, then log per-token routability (SEND not routable is
+// EXPECTED — it has no router-pool paths).
+await Promise.all(ROUTER_POOLS.map((p) =>
+  router.store.refreshPool(p).catch((e) => console.error(`pool-refresh ${p.dex}:${p.poolId.slice(0, 10)}:`, e)),
+));
+for (const t of Object.values(TOKENS)) {
+  // routable = ≥1 path to the reference quote (USDC; for USDC itself, to SUI)
+  const target = t.symbol === "USDC" ? TOKENS.SUI.type : TOKENS.USDC.type;
+  const n = enumeratePaths(ROUTER_POOLS, t.type, target).length;
+  console.log(`[router] ${t.symbol}: ${n > 0 ? `${n} path(s)` : "NOT routable"}`);
+}
+
+// PoolStateStore poll loop: round-robin one pool per tick, staggered so each
+// pool is refreshed every ~SETTINGS.statePollMs. A single failed refresh is
+// logged and skipped — never crashes the bot.
+let pollIdx = 0;
+setInterval(() => {
+  const pool = ROUTER_POOLS[pollIdx++ % ROUTER_POOLS.length]!;
+  void router.store.refreshPool(pool)
+    .catch((e) => console.error(`pool-poll ${pool.dex}:${pool.poolId.slice(0, 10)}:`, e));
+}, SETTINGS.statePollMs / ROUTER_POOLS.length);
 
 // background loops, staggered
 PAIRS.forEach((pair, i) => {
